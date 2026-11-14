@@ -7,8 +7,8 @@ function required(name: string): string {
 export const env = {
   PORT: Number(process.env.PORT ?? 3000),
   SUPABASE_URL: required('SUPABASE_URL'),
-  SUPABASE_ANON_KEY: required('SUPABASE_ANON_KEY'),
-  SUPABASE_SERVICE_ROLE_KEY: required('SUPABASE_SERVICE_ROLE_KEY'),
+  SUPABASE_PUBLISHABLE_KEY: required('SUPABASE_PUBLISHABLE_KEY'),
+  SUPABASE_SECRET_KEY: required('SUPABASE_SECRET_KEY'),
   /** Public URL of the client app; used to build links in emails. */
   APP_URL: process.env.APP_URL ?? 'http://localhost:5173',
   /** Comma-separated list of allowed CORS origins. */
