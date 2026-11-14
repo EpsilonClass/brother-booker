@@ -1,11 +1,24 @@
 import { env } from '../config/env.js'
 
-export interface MailMessage {
+interface MailBase {
   to: { email: string; name?: string }
+}
+
+/** Inline content. */
+export interface ContentMail extends MailBase {
   subject: string
   text: string
   html?: string
 }
+
+/** A Mailjet-hosted template; subject and body come from the template unless overridden. */
+export interface TemplateMail extends MailBase {
+  templateId: number
+  variables: Record<string, unknown>
+  subject?: string
+}
+
+export type MailMessage = ContentMail | TemplateMail
 
 export const mailEnabled = Boolean(env.MAILJET_API_KEY && env.MAILJET_SECRET_KEY && env.MAIL_FROM_EMAIL)
 
@@ -15,7 +28,8 @@ export const mailEnabled = Boolean(env.MAILJET_API_KEY && env.MAILJET_SECRET_KEY
  */
 export async function sendMail(msg: MailMessage): Promise<string | null> {
   if (!mailEnabled) {
-    console.info(`[mail disabled] to=${msg.to.email} subject="${msg.subject}"\n${msg.text}`)
+    const body = 'templateId' in msg ? `template=${msg.templateId} ${JSON.stringify(msg.variables)}` : msg.text
+    console.info(`[mail disabled] to=${msg.to.email} subject="${msg.subject ?? '(template)'}"\n${body}`)
     return null
   }
 
@@ -28,9 +42,9 @@ export async function sendMail(msg: MailMessage): Promise<string | null> {
         {
           From: { Email: env.MAIL_FROM_EMAIL, Name: env.MAIL_FROM_NAME },
           To: [{ Email: msg.to.email, Name: msg.to.name }],
-          Subject: msg.subject,
-          TextPart: msg.text,
-          HTMLPart: msg.html,
+          ...('templateId' in msg
+            ? { TemplateID: msg.templateId, TemplateLanguage: true, Variables: msg.variables, Subject: msg.subject }
+            : { Subject: msg.subject, TextPart: msg.text, HTMLPart: msg.html }),
         },
       ],
     }),
