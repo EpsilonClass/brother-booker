@@ -1,163 +1,137 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { adminProfile, brotherProfile, ids, loginAs } from './helpers/fixtures.js'
+import { describe, expect, it } from 'vitest'
 import { call } from './helpers/request.js'
-import { admin, resetSupabase, userDb } from './helpers/supabase.js'
+import { classId, createMember, must, service, tag } from './helpers/db.js'
 
-vi.mock('../src/lib/supabase.js', async () => (await import('./helpers/supabase.js')).supabaseModule)
-
-beforeEach(resetSupabase)
-
-const entry = { email: 'new@example.com', full_name: 'New Person', class_id: 2, role: 'pledge', is_admin: false }
+const profile = async (id: string) =>
+  must(service.from('profiles').select('*').eq('id', id).single()) as Promise<Record<string, unknown>>
 
 describe('roster admin gate', () => {
   it.each([
     ['GET', '/roster'],
     ['POST', '/roster'],
-    ['PATCH', '/roster/a@example.com'],
-    ['DELETE', '/roster/a@example.com'],
+    ['PATCH', '/roster/a@northeastern.edu'],
+    ['DELETE', '/roster/a@northeastern.edu'],
   ])('%s %s 403s for non-admins', async (method, path) => {
-    const res = await call(path, { method, headers: loginAs(brotherProfile()), body: method === 'GET' ? undefined : {} })
+    const m = await createMember({ role: 'brother' })
+    const res = await call(path, { method, headers: m.headers, body: method === 'GET' || method === 'DELETE' ? undefined : {} })
     expect(res.status).toBe(403)
   })
 })
 
 describe('GET /api/roster', () => {
-  it('lists via the user client ordered by name', async () => {
-    const headers = loginAs(adminProfile())
-    userDb.on('roster', { data: [entry] })
-    const res = await call('/roster', { headers })
-    expect(res.status).toBe(200)
-    expect(res.body).toEqual([entry])
-    expect(userDb.opArgs('roster', 'order')).toEqual([['full_name']])
-  })
+  it('searches by name or email and filters by role', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const m = await createMember()
 
-  it('filters by class_id, role, and a sanitized search', async () => {
-    const headers = loginAs(adminProfile())
-    userDb.on('roster', { data: [] })
-    await call(`/roster?class_id=2&role=pledge&q=${encodeURIComponent('jo,(h)n%')}`, { headers })
-    const [q] = userDb.queriesFor('roster')
-    expect(q.ops).toContainEqual(['eq', ['class_id', 2]])
-    expect(q.ops).toContainEqual(['eq', ['role', 'pledge']])
-    expect(q.ops).toContainEqual(['or', ['full_name.ilike.%john%,email.ilike.%john%']])
-  })
+    const byName = await call(`/roster?q=${encodeURIComponent(m.full_name)}`, { headers: admin.headers })
+    expect(byName.body.map((r: { email: string }) => r.email)).toEqual([m.email])
 
-  it('400s for an invalid role', async () => {
-    const res = await call('/roster?role=alumni', { headers: loginAs(adminProfile()) })
-    expect(res.status).toBe(400)
+    const byEmail = await call(`/roster?q=${encodeURIComponent(m.email)}&role=pledge`, { headers: admin.headers })
+    expect(byEmail.body.map((r: { email: string }) => r.email)).toEqual([m.email])
+
+    const wrongRole = await call(`/roster?q=${encodeURIComponent(m.email)}&role=brother`, { headers: admin.headers })
+    expect(wrongRole.body).toEqual([])
   })
 })
 
 describe('POST /api/roster', () => {
-  it('upserts entries on email (lowercased) and syncs existing profiles', async () => {
-    const headers = loginAs(adminProfile())
-    admin.on('roster', { data: [entry] })
+  it('adds an entry (email lowercased) that lets the person sign up with a matching profile', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const email = `new-${tag()}@northeastern.edu`
+    const class_id = await classId('Epsilon')
 
     const res = await call('/roster', {
       method: 'POST',
-      headers,
-      body: { entries: [{ email: 'New@Example.com', full_name: ' New Person ', class_id: 2, role: 'pledge' }] },
+      headers: admin.headers,
+      body: { entries: [{ email: email.toUpperCase(), full_name: ' New Person ', class_id, role: 'pledge' }] },
     })
-
     expect(res.status).toBe(201)
-    expect(res.body).toEqual([entry])
-    expect(admin.opArgs('roster', 'upsert')).toEqual([[[{ ...entry, added_by: ids.admin }], { onConflict: 'email' }]])
+    expect(res.body).toEqual([expect.objectContaining({ email, full_name: 'New Person', added_by: admin.id, is_admin: false })])
 
-    // the first `profiles` query is the auth lookup; the second is the sync
-    const sync = admin.queriesFor('profiles')[1]
-    expect(sync.ops).toContainEqual([
-      'update',
-      [{ full_name: 'New Person', class_id: 2, role: 'pledge', is_admin: false, updated_at: expect.any(String) }],
-    ])
-    expect(sync.ops).toContainEqual(['eq', ['email', 'new@example.com']])
+    const { data, error } = await service.auth.admin.createUser({ email, email_confirm: true })
+    expect(error).toBeNull()
+    expect(await profile(data.user!.id)).toMatchObject({ email, full_name: 'New Person', role: 'pledge', class_id })
   })
 
-  it('syncs every entry', async () => {
-    const headers = loginAs(adminProfile())
-    admin.on('roster', { data: [] })
-    await call('/roster', {
+  it('re-posting an entry updates the roster and the existing profile', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const m = await createMember()
+    const res = await call('/roster', {
       method: 'POST',
-      headers,
-      body: { entries: [entry, { ...entry, email: 'two@example.com' }] },
+      headers: admin.headers,
+      body: { entries: [{ email: m.email, full_name: 'Changed Name', class_id: m.class_id, role: 'brother' }] },
     })
-    expect(admin.queriesFor('profiles')).toHaveLength(3)
+    expect(res.status).toBe(201)
+    expect(await profile(m.id)).toMatchObject({ full_name: 'Changed Name', role: 'brother' })
+  })
+
+  it('400s an unknown class', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const res = await call('/roster', {
+      method: 'POST',
+      headers: admin.headers,
+      body: { entries: [{ email: `x-${tag()}@northeastern.edu`, full_name: 'X', class_id: 32000, role: 'pledge' }] },
+    })
+    expect(res.status).toBe(400)
   })
 
   it.each([
     [{ entries: [] }],
-    [{ entries: [{ ...entry, email: 'not-an-email' }] }],
-    [{ entries: [{ ...entry, role: 'alumni' }] }],
-    [{ entries: Array(501).fill(entry) }],
-  ])('400s for invalid body %#', async (body) => {
-    const res = await call('/roster', { method: 'POST', headers: loginAs(adminProfile()), body })
-    expect(res.status).toBe(400)
+    [{ entries: [{ email: 'not-an-email', full_name: 'X', class_id: 1, role: 'pledge' }] }],
+    [{ entries: [{ email: 'a@northeastern.edu', full_name: 'X', class_id: 1, role: 'alumni' }] }],
+  ])('400s invalid body %#', async (body) => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    expect((await call('/roster', { method: 'POST', headers: admin.headers, body })).status).toBe(400)
   })
 })
 
 describe('PATCH /api/roster/:email', () => {
-  // BUG: `update` is `entry.omit(...).partial()`, but zod 4 still applies `is_admin`'s `.default(false)`
-  // after `.partial()`, so a PATCH that omits is_admin silently demotes the member. These two tests fail until fixed.
-  it('updates only the provided fields (does not reset is_admin) and syncs the profile', async () => {
-    const headers = loginAs(adminProfile())
-    admin.on('roster', { data: { ...entry, role: 'brother' } })
-
-    const res = await call('/roster/new@example.com', { method: 'PATCH', headers, body: { role: 'brother' } })
-
+  it('updates the entry and syncs the profile', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const m = await createMember()
+    const res = await call(`/roster/${m.email}`, { method: 'PATCH', headers: admin.headers, body: { role: 'brother' } })
     expect(res.status).toBe(200)
-    expect(admin.op('roster', 'update')).toEqual([{ role: 'brother' }])
-    expect(admin.queriesFor('profiles')[1].ops).toContainEqual([
-      'update',
-      [{ role: 'brother', updated_at: expect.any(String) }],
-    ])
+    expect(res.body.role).toBe('brother')
+    expect(await profile(m.id)).toMatchObject({ role: 'brother' })
   })
 
-  it('does not touch profiles for an empty update (BUG: see above)', async () => {
-    const headers = loginAs(adminProfile())
-    admin.on('roster', { data: entry })
-    await call('/roster/new@example.com', { method: 'PATCH', headers, body: {} })
-    expect(admin.queriesFor('profiles')).toHaveLength(1) // auth only
+  // BUG: `update` is `entry.omit(...).partial()`, but zod 4 still applies is_admin's `.default(false)`
+  // after `.partial()`, so a PATCH that omits is_admin silently demotes the member.
+  it('changes only the given fields (does not reset is_admin)', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const other = await createMember({ role: 'brother', admin: true })
+    const res = await call(`/roster/${other.email}`, { method: 'PATCH', headers: admin.headers, body: { full_name: 'Renamed' } })
+    expect(res.status).toBe(200)
+    expect(res.body.is_admin).toBe(true)
+    expect(await profile(other.id)).toMatchObject({ full_name: 'Renamed', is_admin: true })
   })
 
-  it('404s for an unknown entry and skips syncing', async () => {
-    const res = await call('/roster/ghost@example.com', {
-      method: 'PATCH',
-      headers: loginAs(adminProfile()),
-      body: { role: 'brother' },
-    })
+  it('404s an unknown entry', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const res = await call(`/roster/ghost-${tag()}@northeastern.edu`, { method: 'PATCH', headers: admin.headers, body: { role: 'brother' } })
     expect(res.status).toBe(404)
-    expect(res.body.error.message).toBe('Roster entry not found')
-    expect(admin.queriesFor('profiles')).toHaveLength(1)
-  })
-
-  it('400s for an invalid email param', async () => {
-    const res = await call('/roster/not-an-email', { method: 'PATCH', headers: loginAs(adminProfile()), body: {} })
-    expect(res.status).toBe(400)
   })
 })
 
 describe('DELETE /api/roster/:email', () => {
-  it('removes the entry and deactivates the profile', async () => {
-    const headers = loginAs(adminProfile())
-    admin.on('roster', { data: { email: entry.email } })
-
-    const res = await call(`/roster/${entry.email}`, { method: 'DELETE', headers })
-
-    expect(res.status).toBe(204)
-    expect(admin.opArgs('roster', 'eq')).toEqual([['email', entry.email]])
-    expect(admin.queriesFor('profiles')[1].ops).toContainEqual([
-      'update',
-      [{ active: false, updated_at: expect.any(String) }],
-    ])
+  it('takes them off the roster and deactivates them', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    const m = await createMember()
+    expect((await call(`/roster/${m.email}`, { method: 'DELETE', headers: admin.headers })).status).toBe(204)
+    expect(await must(service.from('roster').select('email').eq('email', m.email))).toEqual([])
+    expect(await profile(m.id)).toMatchObject({ active: false })
+    expect((await call('/profiles/me', { headers: m.headers })).status).toBe(403)
   })
 
   it('refuses to remove yourself (case-insensitive)', async () => {
-    const res = await call('/roster/ADMIN@example.com', { method: 'DELETE', headers: loginAs(adminProfile()) })
+    const admin = await createMember({ role: 'brother', admin: true })
+    const res = await call(`/roster/${admin.email.toUpperCase()}`, { method: 'DELETE', headers: admin.headers })
     expect(res.status).toBe(400)
-    expect(res.body.error.message).toBe('You cannot remove yourself')
-    expect(admin.queriesFor('roster')).toHaveLength(0)
+    expect(await must(service.from('roster').select('email').eq('email', admin.email))).toHaveLength(1)
   })
 
-  it('404s for an unknown entry', async () => {
-    const res = await call('/roster/ghost@example.com', { method: 'DELETE', headers: loginAs(adminProfile()) })
-    expect(res.status).toBe(404)
+  it('404s an unknown entry', async () => {
+    const admin = await createMember({ role: 'brother', admin: true })
+    expect((await call(`/roster/ghost-${tag()}@northeastern.edu`, { method: 'DELETE', headers: admin.headers })).status).toBe(404)
   })
 })

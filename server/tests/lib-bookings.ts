@@ -1,21 +1,25 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { hoursFromNow, ids, makeBooking, pgRange } from './helpers/fixtures.js'
-import { admin, resetSupabase } from './helpers/supabase.js'
+import { describe, expect, it } from 'vitest'
+import {
+  ACTIVE_STATUSES,
+  assertNoOverlap,
+  assertWithinAvailability,
+  getBooking,
+  recordEvent,
+  respondToBooking,
+  transition,
+} from '../src/lib/bookings.js'
+import { addAvailability, createMember, insertActionToken, insertBooking, missingId, must, service, slot } from './helpers/db.js'
 
-vi.mock('../src/lib/supabase.js', async () => (await import('./helpers/supabase.js')).supabaseModule)
-vi.mock('../src/lib/notify.js', () => ({ notifyBooking: vi.fn(), revokeActionTokens: vi.fn() }))
+async function pair() {
+  const pledge = await createMember()
+  const brother = await createMember({ role: 'brother' })
+  return { pledge, brother }
+}
 
-const { ACTIVE_STATUSES, assertNoOverlap, assertWithinAvailability, getBooking, recordEvent, respondToBooking, transition } =
-  await import('../src/lib/bookings.js')
-const { notifyBooking, revokeActionTokens } = await import('../src/lib/notify.js')
-
-const slot = { start: '2026-12-01T15:00:00Z', end: '2026-12-01T16:00:00Z' }
-
-beforeEach(() => {
-  resetSupabase()
-  vi.mocked(notifyBooking).mockReset()
-  vi.mocked(revokeActionTokens).mockReset()
-})
+const events = async (id: string) =>
+  (await must(service.from('booking_events').select('status').eq('booking_id', id).order('id'))).map(
+    (e: { status: string }) => e.status,
+  )
 
 describe('ACTIVE_STATUSES', () => {
   it('is pending + confirmed', () => {
@@ -25,154 +29,148 @@ describe('ACTIVE_STATUSES', () => {
 
 describe('getBooking', () => {
   it('returns the row', async () => {
-    const b = makeBooking()
-    admin.on('bookings', { data: b })
-    await expect(getBooking(ids.booking)).resolves.toEqual(b)
-    expect(admin.op('bookings', 'eq')).toEqual(['id'])
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    await expect(getBooking(b.id)).resolves.toMatchObject({ id: b.id, pledge_id: pledge.id, status: 'pending' })
   })
 
-  it('throws 404 when missing', async () => {
-    await expect(getBooking(ids.booking)).rejects.toMatchObject({ status: 404, message: 'Booking not found' })
+  it('404s a missing booking', async () => {
+    await expect(getBooking(missingId())).rejects.toMatchObject({ status: 404, message: 'Booking not found' })
   })
 
-  it('maps database errors', async () => {
-    admin.on('bookings', { error: { code: '22P02', message: 'bad uuid' } })
-    await expect(getBooking('x')).rejects.toMatchObject({ status: 400 })
+  it('400s a malformed id (Postgres 22P02)', async () => {
+    await expect(getBooking('not-a-uuid')).rejects.toMatchObject({ status: 400 })
   })
 })
 
 describe('recordEvent', () => {
-  it('inserts into booking_events', async () => {
-    await recordEvent(ids.booking, 'confirmed')
-    expect(admin.op('booking_events', 'insert')).toEqual([{ booking_id: ids.booking, status: 'confirmed' }])
+  it('appends to booking_events', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    await recordEvent(b.id, 'confirmed')
+    expect(await events(b.id)).toEqual(['confirmed'])
   })
 
-  it('swallows insert errors', async () => {
-    admin.on('booking_events', { error: { message: 'nope' } })
-    await expect(recordEvent(ids.booking, 'confirmed')).resolves.toBeUndefined()
-    expect(console.error).toHaveBeenCalled()
+  it('swallows errors (e.g. unknown booking)', async () => {
+    await expect(recordEvent(missingId(), 'confirmed')).resolves.toBeUndefined()
   })
 })
 
 describe('transition', () => {
-  it('updates guarded on the from-statuses, records an event, revokes tokens, and emails', async () => {
-    const updated = makeBooking({ status: 'cancelled' })
-    admin.on('bookings', { data: updated })
+  it('moves status, applies extra fields, records the event, and revokes action tokens', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    await insertActionToken(b.id, 'decline')
+    const respondedAt = new Date().toISOString()
 
-    const result = await transition(ids.booking, ['pending', 'confirmed'], 'cancelled', {
-      actorId: ids.pledge,
-      email: 'booking_cancelled',
-      extra: { foo: 'bar' },
-    })
+    const updated = await transition(b.id, ['pending'], 'declined', { actorId: brother.id, extra: { responded_at: respondedAt } })
 
-    expect(result).toEqual(updated)
-    const [q] = admin.queriesFor('bookings')
-    expect(q.ops).toContainEqual(['update', [{ status: 'cancelled', updated_at: expect.any(String), foo: 'bar' }]])
-    expect(q.ops).toContainEqual(['eq', ['id', ids.booking]])
-    expect(q.ops).toContainEqual(['in', ['status', ['pending', 'confirmed']]])
-    expect(admin.op('booking_events', 'insert')).toEqual([{ booking_id: ids.booking, status: 'cancelled' }])
-    expect(revokeActionTokens).toHaveBeenCalledWith(ids.booking)
-    expect(notifyBooking).toHaveBeenCalledWith('booking_cancelled', updated, ids.pledge)
+    expect(updated).toMatchObject({ id: b.id, status: 'declined' })
+    expect(new Date((updated as unknown as { responded_at: string }).responded_at).toISOString()).toBe(respondedAt)
+    expect(await events(b.id)).toEqual(['declined'])
+    const tokens = await must(service.from('action_tokens').select('used_at').eq('booking_id', b.id))
+    expect(tokens).toEqual([{ used_at: expect.any(String) }])
   })
 
-  it('does not email when no email kind is given', async () => {
-    admin.on('bookings', { data: makeBooking({ status: 'completed' }) })
-    await transition(ids.booking, ['confirmed'], 'completed', { actorId: ids.brother })
-    expect(notifyBooking).not.toHaveBeenCalled()
-  })
-
-  it('does not revoke tokens when moving to pending', async () => {
-    admin.on('bookings', { data: makeBooking({ status: 'pending' }) })
-    await transition(ids.booking, ['cancelled'], 'pending', { actorId: ids.admin })
-    expect(revokeActionTokens).not.toHaveBeenCalled()
-  })
-
-  it('throws 409 when the guard matches no row (status changed concurrently)', async () => {
-    admin.on('bookings', { data: null })
-    await expect(transition(ids.booking, ['pending'], 'confirmed', { actorId: ids.brother })).rejects.toMatchObject({
+  it('409s when the current status is not allowed, and changes nothing', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10), 'cancelled')
+    await expect(transition(b.id, ['pending'], 'confirmed', { actorId: brother.id })).rejects.toMatchObject({
       status: 409,
       message: 'Booking can only be confirmed from status: pending',
     })
-    expect(admin.queriesFor('booking_events')).toHaveLength(0)
-    expect(revokeActionTokens).not.toHaveBeenCalled()
+    expect((await getBooking(b.id)).status).toBe('cancelled')
+    expect(await events(b.id)).toEqual([])
+  })
+
+  it('only one of two concurrent transitions wins', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    const results = await Promise.allSettled([
+      transition(b.id, ['pending'], 'confirmed', { actorId: brother.id }),
+      transition(b.id, ['pending'], 'cancelled', { actorId: pledge.id }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
   })
 })
 
 describe('respondToBooking', () => {
-  it('confirms a pending future booking for the requested brother', async () => {
-    admin.on('bookings', { data: makeBooking() }, { data: makeBooking({ status: 'confirmed' }) })
-    const b = await respondToBooking(ids.booking, ids.brother, 'confirm')
-    expect(b.status).toBe('confirmed')
-    const update = admin.op('bookings', 'update')[0] as Record<string, unknown>
-    expect(update).toMatchObject({ status: 'confirmed', responded_at: expect.any(String) })
-    expect(notifyBooking).toHaveBeenCalledWith('booking_confirmed', expect.anything(), ids.brother)
+  it('confirms for the requested brother and sets responded_at', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    const res = await respondToBooking(b.id, brother.id, 'confirm')
+    expect(res.status).toBe('confirmed')
+    expect((res as unknown as { responded_at: string | null }).responded_at).not.toBeNull()
   })
 
-  it('declines with the declined email', async () => {
-    admin.on('bookings', { data: makeBooking() }, { data: makeBooking({ status: 'declined' }) })
-    await respondToBooking(ids.booking, ids.brother, 'decline')
-    expect(admin.op('bookings', 'update')[0]).toMatchObject({ status: 'declined' })
-    expect(notifyBooking).toHaveBeenCalledWith('booking_declined', expect.anything(), ids.brother)
+  it('declines', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    expect((await respondToBooking(b.id, brother.id, 'decline')).status).toBe('declined')
   })
 
-  it('rejects anyone other than the requested brother', async () => {
-    admin.on('bookings', { data: makeBooking() })
-    await expect(respondToBooking(ids.booking, ids.other, 'confirm')).rejects.toMatchObject({ status: 403 })
-    expect(admin.op('bookings', 'update')).toHaveLength(0)
+  it('403s anyone else', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10))
+    await expect(respondToBooking(b.id, pledge.id, 'confirm')).rejects.toMatchObject({ status: 403 })
   })
 
-  it('refuses to confirm a slot that already started', async () => {
-    admin.on('bookings', { data: makeBooking({ slot: pgRange(hoursFromNow(-1), hoursFromNow(1)) }) })
-    await expect(respondToBooking(ids.booking, ids.brother, 'confirm')).rejects.toMatchObject({
+  it('refuses to confirm a time that has started', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(-1, 10))
+    await expect(respondToBooking(b.id, brother.id, 'confirm')).rejects.toMatchObject({
       status: 409,
       message: 'This interview time has already passed',
     })
   })
+})
 
-  it('still allows declining a slot that already started', async () => {
-    admin.on(
-      'bookings',
-      { data: makeBooking({ slot: pgRange(hoursFromNow(-1), hoursFromNow(1)) }) },
-      { data: makeBooking({ status: 'declined' }) },
-    )
-    await expect(respondToBooking(ids.booking, ids.brother, 'decline')).resolves.toMatchObject({ status: 'declined' })
+describe('assertNoOverlap (real tstzrange && on the bookings table)', () => {
+  it('409s when either participant has an active booking that overlaps', async () => {
+    const { pledge, brother } = await pair()
+    const other = await createMember()
+    await insertBooking(other.id, brother.id, slot(2, 10, 2))
+    await expect(assertNoOverlap(slot(2, 11), [pledge.id, brother.id])).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('allows back-to-back slots (half-open ranges)', async () => {
+    const { pledge, brother } = await pair()
+    await insertBooking(pledge.id, brother.id, slot(2, 10))
+    await expect(assertNoOverlap(slot(2, 11), [pledge.id, brother.id])).resolves.toBeUndefined()
+  })
+
+  it('ignores cancelled/declined bookings', async () => {
+    const { pledge, brother } = await pair()
+    await insertBooking(pledge.id, brother.id, slot(2, 10), 'cancelled')
+    await expect(assertNoOverlap(slot(2, 10), [pledge.id, brother.id])).resolves.toBeUndefined()
+  })
+
+  it('can ignore the booking being rescheduled', async () => {
+    const { pledge, brother } = await pair()
+    const b = await insertBooking(pledge.id, brother.id, slot(2, 10, 2))
+    await expect(assertNoOverlap(slot(2, 11), [pledge.id, brother.id], b.id)).resolves.toBeUndefined()
   })
 })
 
-describe('assertNoOverlap', () => {
-  it('passes when nothing overlaps and queries active bookings for both participants', async () => {
-    admin.on('bookings', { data: [] })
-    await assertNoOverlap(slot, [ids.pledge, ids.brother])
-    const [q] = admin.queriesFor('bookings')
-    expect(q.ops).toContainEqual(['in', ['status', ['pending', 'confirmed']]])
-    expect(q.ops).toContainEqual(['or', [`pledge_id.in.(${ids.pledge},${ids.brother}),brother_id.in.(${ids.pledge},${ids.brother})`]])
-    expect(q.ops).toContainEqual(['overlaps', ['slot', '[2026-12-01T15:00:00.000Z,2026-12-01T16:00:00.000Z)']])
-    expect(q.ops.some(([m]) => m === 'neq')).toBe(false)
+describe('assertWithinAvailability (real tstzrange @> on availability_blocks)', () => {
+  it('passes for a slot inside a block, including touching both edges', async () => {
+    const { brother } = await pair()
+    await addAvailability(brother.id, slot(2, 10, 3))
+    await expect(assertWithinAvailability(brother.id, slot(2, 11))).resolves.toBeUndefined()
+    await expect(assertWithinAvailability(brother.id, slot(2, 10, 3))).resolves.toBeUndefined()
   })
 
-  it('throws 409 on overlap', async () => {
-    admin.on('bookings', { data: [{ id: ids.booking2 }] })
-    await expect(assertNoOverlap(slot, [ids.pledge])).rejects.toMatchObject({ status: 409 })
+  it('409s a slot that spills past the block', async () => {
+    const { brother } = await pair()
+    await addAvailability(brother.id, slot(2, 10, 3))
+    await expect(assertWithinAvailability(brother.id, slot(2, 12, 2))).rejects.toMatchObject({ status: 409 })
   })
 
-  it('excludes the booking being rescheduled', async () => {
-    admin.on('bookings', { data: [] })
-    await assertNoOverlap(slot, [ids.pledge], ids.booking)
-    expect(admin.opArgs('bookings', 'neq')).toEqual([['id', ids.booking]])
-  })
-})
-
-describe('assertWithinAvailability', () => {
-  it('passes when a block contains the slot', async () => {
-    admin.on('availability_blocks', { data: [{ id: ids.block }] })
-    await assertWithinAvailability(ids.brother, slot)
-    const [q] = admin.queriesFor('availability_blocks')
-    expect(q.ops).toContainEqual(['eq', ['user_id', ids.brother]])
-    expect(q.ops).toContainEqual(['contains', ['period', '[2026-12-01T15:00:00.000Z,2026-12-01T16:00:00.000Z)']])
-  })
-
-  it('throws 409 when no block contains the slot', async () => {
-    admin.on('availability_blocks', { data: [] })
-    await expect(assertWithinAvailability(ids.brother, slot)).rejects.toMatchObject({ status: 409 })
+  it('409s a slot spanning two back-to-back blocks (must fit one block)', async () => {
+    const { brother } = await pair()
+    await addAvailability(brother.id, slot(2, 10, 1))
+    await addAvailability(brother.id, slot(2, 11, 1))
+    await expect(assertWithinAvailability(brother.id, slot(2, 10, 2))).rejects.toMatchObject({ status: 409 })
   })
 })

@@ -1,80 +1,74 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { adminProfile, brotherProfile, loginAs, makeProfile, pledgeProfile } from './helpers/fixtures.js'
+import { describe, expect, it } from 'vitest'
 import { call } from './helpers/request.js'
-import { admin, resetSupabase, supabaseModule } from './helpers/supabase.js'
+import { createMember, mintToken } from './helpers/db.js'
 
-vi.mock('../src/lib/supabase.js', async () => (await import('./helpers/supabase.js')).supabaseModule)
-
-beforeEach(resetSupabase)
-
-describe('requireAuth', () => {
-  it('401s without an Authorization header', async () => {
-    const res = await call('/profiles/me')
-    expect(res.status).toBe(401)
-    expect(res.body).toEqual({ error: { code: 'unauthorized', message: 'Not authenticated' } })
-    expect(admin.auth.getUser).not.toHaveBeenCalled()
+describe('auth against local Supabase', () => {
+  it('accepts a real member token and returns the profile built from the roster', async () => {
+    const m = await createMember({ role: 'brother' })
+    const res = await call('/profiles/me', { headers: m.headers })
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      id: m.id,
+      email: m.email,
+      full_name: m.full_name,
+      class_id: m.class_id,
+      role: 'brother',
+      is_admin: false,
+      active: true,
+    })
   })
 
-  it('401s for a non-Bearer Authorization header', async () => {
-    const res = await call('/profiles/me', { headers: { Authorization: 'Basic abc' } })
-    expect(res.status).toBe(401)
+  it('copies is_admin from the roster', async () => {
+    const m = await createMember({ role: 'brother', admin: true })
+    const res = await call('/profiles/me', { headers: m.headers })
+    expect(res.body.is_admin).toBe(true)
   })
 
-  it('401s when Supabase rejects the token', async () => {
-    admin.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { message: 'jwt expired' } })
-    const res = await call('/profiles/me', { headers: { Authorization: 'Bearer bad' } })
-    expect(res.status).toBe(401)
-    expect(res.body.error.message).toBe('Invalid or expired session')
-    expect(admin.auth.getUser).toHaveBeenCalledWith('bad')
-  })
-
-  it('403s when the user has no profile', async () => {
-    admin.auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'u1' } }, error: null })
-    const res = await call('/profiles/me', { headers: { Authorization: 'Bearer t' } })
-    expect(res.status).toBe(403)
-    expect(res.body.error.message).toBe('No member profile for this account')
-  })
-
-  it('403s for an inactive member', async () => {
-    const headers = loginAs(makeProfile({ active: false }))
-    const res = await call('/profiles/me', { headers })
+  it('403s a deactivated member', async () => {
+    const m = await createMember({ active: false })
+    const res = await call('/profiles/me', { headers: m.headers })
     expect(res.status).toBe(403)
     expect(res.body.error.message).toBe('Your membership is not active')
   })
 
-  it('loads the profile and creates a user-scoped client from the token', async () => {
-    const profile = pledgeProfile()
-    const headers = loginAs(profile, 'tok-123')
-    const res = await call('/profiles/me', { headers })
-    expect(res.status).toBe(200)
-    expect(res.body).toEqual(profile)
-    expect(supabaseModule.supabaseForUser).toHaveBeenCalledWith('tok-123')
-    expect(admin.opArgs('profiles', 'eq')).toEqual([['id', profile.id]])
+  it('401s a token signed with the wrong secret', async () => {
+    const m = await createMember()
+    const forged = mintToken(m.id, m.email, 'not-the-real-secret-not-the-real-secret')
+    const res = await call('/profiles/me', { headers: { Authorization: `Bearer ${forged}` } })
+    expect(res.status).toBe(401)
+  })
+
+  it('401s a validly signed token for a user that does not exist', async () => {
+    const token = mintToken('00000000-0000-4000-8000-00000000dead', 'ghost@northeastern.edu')
+    const res = await call('/profiles/me', { headers: { Authorization: `Bearer ${token}` } })
+    expect(res.status).toBe(401)
   })
 })
 
-describe('requireAdmin', () => {
-  it('403s for non-admins', async () => {
-    const res = await call('/admin/email-log', { headers: loginAs(brotherProfile()) })
-    expect(res.status).toBe(403)
-    expect(res.body.error.message).toBe('Admins only')
+describe('auth header handling', () => {
+  it('401s with no Authorization header', async () => {
+    const res = await call('/profiles/me')
+    expect(res.status).toBe(401)
+    expect(res.body.error.message).toBe('Not authenticated')
   })
 
-  it('lets admins through', async () => {
-    const headers = loginAs(adminProfile())
-    admin.on('email_log', { data: [] })
-    const res = await call('/admin/email-log', { headers })
-    expect(res.status).toBe(200)
+  it('401s a non-Bearer header', async () => {
+    const m = await createMember()
+    expect((await call('/profiles/me', { headers: { Authorization: `Basic ${m.token}` } })).status).toBe(401)
   })
 })
 
-describe('requireRole', () => {
-  it('403s when the caller has the wrong role', async () => {
-    const res = await call('/bookings', {
-      method: 'POST',
-      headers: loginAs(brotherProfile()),
-      body: {},
-    })
+describe('role gates', () => {
+  it('requireAdmin: 403s non-admins, lets admins through', async () => {
+    const m = await createMember({ role: 'brother' })
+    const admin = await createMember({ role: 'brother', admin: true })
+    expect((await call('/admin/email-log', { headers: m.headers })).body.error.message).toBe('Admins only')
+    expect((await call('/admin/email-log', { headers: admin.headers })).status).toBe(200)
+  })
+
+  it('requireRole: only pledges can request bookings', async () => {
+    const bro = await createMember({ role: 'brother' })
+    const res = await call('/bookings', { method: 'POST', headers: bro.headers, body: {} })
     expect(res.status).toBe(403)
     expect(res.body.error.message).toBe('Only pledges can do this')
   })

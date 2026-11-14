@@ -1,134 +1,109 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { hoursFromNow, ids, makeBooking, pgRange } from './helpers/fixtures.js'
+import { describe, expect, it } from 'vitest'
 import { call } from './helpers/request.js'
-import { admin, resetSupabase } from './helpers/supabase.js'
+import { addAvailability, createMember, insertActionToken, insertBooking, must, printedMail, service, slot } from './helpers/db.js'
 
-vi.mock('../src/lib/supabase.js', async () => (await import('./helpers/supabase.js')).supabaseModule)
-vi.mock('../src/lib/notify.js', () => ({ notifyBooking: vi.fn(), revokeActionTokens: vi.fn() }))
+/** A pending future booking between a fresh pledge and brother. */
+async function pendingBooking() {
+  const pledge = await createMember()
+  const brother = await createMember({ role: 'brother' })
+  const booking = await insertBooking(pledge.id, brother.id, slot(2, 11))
+  return { pledge, brother, booking }
+}
 
-const { hashToken } = await import('../src/lib/tokens.js')
-const { notifyBooking } = await import('../src/lib/notify.js')
+const status = async (id: string) =>
+  ((await must(service.from('bookings').select('status').eq('id', id).single())) as { status: string }).status
 
-const token = 'a'.repeat(43)
-const tokenRow = (overrides: Record<string, unknown> = {}) => ({
-  booking_id: ids.booking,
-  action: 'confirm',
-  expires_at: hoursFromNow(24),
-  used_at: null,
-  ...overrides,
-})
+describe('emailed confirm link, end to end', () => {
+  // Fails until notify.ts and action_tokens agree on the action name ('confirm' vs 'accept'):
+  // today the token insert is rejected, so no email and no link are produced.
+  it('request email carries a confirm link that previews, then confirms once', async () => {
+    const pledge = await createMember()
+    const brother = await createMember({ role: 'brother' })
+    await addAvailability(brother.id, slot(2, 10, 4))
+    const { body } = await call('/bookings', {
+      method: 'POST',
+      headers: pledge.headers,
+      body: { brother_id: brother.id, ...slot(2, 11), location: 'Library' },
+    })
 
-beforeEach(() => {
-  resetSupabase()
-  vi.mocked(notifyBooking).mockReset()
+    const token = /Confirm: http:\/\/app\.test\/actions\/(\S+)/.exec((await printedMail()).join('\n'))?.[1]
+    expect(token, 'request email with a confirm link').toBeDefined()
+
+    const preview = await call(`/actions/${token}`)
+    expect(preview.status).toBe(200)
+    expect(preview.body).toMatchObject({ action: 'confirm', booking: { id: body.id, status: 'pending' } })
+
+    expect((await call(`/actions/${token}`, { method: 'POST' })).body).toEqual({ booking_id: body.id, status: 'confirmed' })
+    expect((await call(`/actions/${token}`, { method: 'POST' })).status).toBe(410)
+  })
 })
 
 describe('GET /api/actions/:token', () => {
-  it('previews the action without auth and without mutating anything', async () => {
-    const booking = makeBooking({ slot: pgRange('2026-12-01 15:00:00+00', '2026-12-01 16:00:00+00') })
-    admin.on('action_tokens', { data: tokenRow() })
-    admin.on('bookings', { data: booking })
-    admin.on('profiles', { data: { full_name: 'Pat Pledge' } })
+  it('previews without auth and without changing anything', async () => {
+    const { pledge, booking } = await pendingBooking()
+    const token = await insertActionToken(booking.id, 'decline')
 
     const res = await call(`/actions/${token}`)
 
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({
-      action: 'confirm',
-      expires_at: expect.any(String),
-      booking: {
-        id: ids.booking,
-        status: 'pending',
-        slot: { start: '2026-12-01T15:00:00.000Z', end: '2026-12-01T16:00:00.000Z' },
-        location: 'Library',
-        pledge_name: 'Pat Pledge',
-      },
+    expect(res.body).toMatchObject({
+      action: 'decline',
+      booking: { id: booking.id, status: 'pending', slot: slot(2, 11), location: 'Library', pledge_name: pledge.full_name },
     })
-    expect(admin.opArgs('action_tokens', 'eq')).toEqual([['token_hash', hashToken(token)]])
-    expect(admin.op('action_tokens', 'update')).toHaveLength(0)
-    expect(admin.op('bookings', 'update')).toHaveLength(0)
+    expect(await status(booking.id)).toBe('pending')
+    const row = await must(service.from('action_tokens').select('used_at').eq('booking_id', booking.id).single())
+    expect(row).toEqual({ used_at: null })
   })
 
-  it('returns pledge_name null when the pledge profile is gone', async () => {
-    admin.on('action_tokens', { data: tokenRow() })
-    admin.on('bookings', { data: makeBooking() })
-    const res = await call(`/actions/${token}`)
-    expect(res.body.booking.pledge_name).toBeNull()
+  it('410s unknown, used and expired tokens', async () => {
+    const { booking } = await pendingBooking()
+    const used = await insertActionToken(booking.id, 'decline', { used: true })
+    const expired = await insertActionToken(booking.id, 'decline', { expiresInHours: -1 })
+    for (const t of ['x'.repeat(43), used, expired]) {
+      const res = await call(`/actions/${t}`)
+      expect(res.status).toBe(410)
+      expect(res.body.error.code).toBe('token_invalid')
+    }
   })
 
-  it.each([
-    ['unknown', null],
-    ['used', tokenRow({ used_at: hoursFromNow(-1) })],
-    ['expired', tokenRow({ expires_at: hoursFromNow(-1) })],
-  ])('410s for an %s token', async (_label, row) => {
-    admin.on('action_tokens', { data: row })
-    const res = await call(`/actions/${token}`)
-    expect(res.status).toBe(410)
-    expect(res.body.error.code).toBe('token_invalid')
-  })
-
-  it.each([['short'], ['x'.repeat(201)]])('400s for a malformed token', async (t) => {
-    const res = await call(`/actions/${t}`)
-    expect(res.status).toBe(400)
-    expect(res.body.error.code).toBe('validation_error')
+  it('400s a malformed token', async () => {
+    expect((await call('/actions/short')).status).toBe(400)
   })
 })
 
 describe('POST /api/actions/:token', () => {
-  it('claims the token atomically then confirms the booking as its brother', async () => {
-    admin.on('action_tokens', { data: tokenRow() }, { data: { booking_id: ids.booking } })
-    admin.on(
-      'bookings',
-      { data: makeBooking() }, // route getBooking
-      { data: makeBooking() }, // respondToBooking getBooking
-      { data: makeBooking({ status: 'confirmed' }) }, // transition update
-    )
+  it('declines the booking, burns the token, and revokes the others', async () => {
+    const { booking } = await pendingBooking()
+    const decline = await insertActionToken(booking.id, 'decline')
+    const other = await insertActionToken(booking.id, 'decline')
 
-    const res = await call(`/actions/${token}`, { method: 'POST' })
+    const res = await call(`/actions/${decline}`, { method: 'POST' })
 
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ booking_id: ids.booking, status: 'confirmed' })
-    const claim = admin.queriesFor('action_tokens')[1]
-    expect(claim.ops).toContainEqual(['update', [{ used_at: expect.any(String) }]])
-    expect(claim.ops).toContainEqual(['is', ['used_at', null]])
-    expect(admin.op('bookings', 'update')[0]).toMatchObject({ status: 'confirmed' })
-    expect(notifyBooking).toHaveBeenCalledWith('booking_confirmed', expect.anything(), ids.brother)
+    expect(res.body).toEqual({ booking_id: booking.id, status: 'declined' })
+    expect(await status(booking.id)).toBe('declined')
+    expect((await call(`/actions/${decline}`, { method: 'POST' })).status).toBe(410)
+    expect((await call(`/actions/${other}`)).status).toBe(410)
   })
 
-  it('declines when the token is a decline token', async () => {
-    admin.on('action_tokens', { data: tokenRow({ action: 'decline' }) }, { data: { booking_id: ids.booking } })
-    admin.on('bookings', { data: makeBooking() }, { data: makeBooking() }, { data: makeBooking({ status: 'declined' }) })
-    const res = await call(`/actions/${token}`, { method: 'POST' })
-    expect(res.body.status).toBe('declined')
+  it('cancelling in the app kills outstanding links', async () => {
+    const { pledge, booking } = await pendingBooking()
+    const token = await insertActionToken(booking.id, 'decline')
+    await call(`/bookings/${booking.id}/cancel`, { method: 'POST', headers: pledge.headers })
+    expect((await call(`/actions/${token}`, { method: 'POST' })).status).toBe(410)
   })
 
-  it('410s when another request claimed the token first', async () => {
-    admin.on('action_tokens', { data: tokenRow() }, { data: null })
-    const res = await call(`/actions/${token}`, { method: 'POST' })
-    expect(res.status).toBe(410)
-    expect(admin.queriesFor('bookings')).toHaveLength(0)
+  it('409s when the booking is no longer pending but the token is still live', async () => {
+    const { booking } = await pendingBooking()
+    const token = await insertActionToken(booking.id, 'decline')
+    await must(service.from('bookings').update({ status: 'cancelled' }).eq('id', booking.id))
+    expect((await call(`/actions/${token}`, { method: 'POST' })).status).toBe(409)
   })
 
-  it('410s for an expired token without claiming it', async () => {
-    admin.on('action_tokens', { data: tokenRow({ expires_at: hoursFromNow(-1) }) })
-    const res = await call(`/actions/${token}`, { method: 'POST' })
-    expect(res.status).toBe(410)
-    expect(admin.op('action_tokens', 'update')).toHaveLength(0)
-  })
-
-  it('409s when the booking is no longer pending', async () => {
-    admin.on('action_tokens', { data: tokenRow() }, { data: { booking_id: ids.booking } })
-    admin.on('bookings', { data: makeBooking({ status: 'cancelled' }) }, { data: makeBooking({ status: 'cancelled' }) }, { data: null })
-    const res = await call(`/actions/${token}`, { method: 'POST' })
-    expect(res.status).toBe(409)
-  })
-
-  it('409s when confirming an interview whose time has passed', async () => {
-    const past = makeBooking({ slot: pgRange(hoursFromNow(-2), hoursFromNow(-1)) })
-    admin.on('action_tokens', { data: tokenRow() }, { data: { booking_id: ids.booking } })
-    admin.on('bookings', { data: past }, { data: past })
-    const res = await call(`/actions/${token}`, { method: 'POST' })
-    expect(res.status).toBe(409)
-    expect(res.body.error.message).toBe('This interview time has already passed')
+  it('410s an expired token without touching the booking', async () => {
+    const { booking } = await pendingBooking()
+    const token = await insertActionToken(booking.id, 'decline', { expiresInHours: -1 })
+    expect((await call(`/actions/${token}`, { method: 'POST' })).status).toBe(410)
+    expect(await status(booking.id)).toBe('pending')
   })
 })

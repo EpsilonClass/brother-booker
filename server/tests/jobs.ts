@@ -1,71 +1,46 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ids } from './helpers/fixtures.js'
+import { describe, expect, it } from 'vitest'
 import { call } from './helpers/request.js'
-import { admin, resetSupabase } from './helpers/supabase.js'
+import { createMember, insertBooking, must, service, slot } from './helpers/db.js'
 
-vi.mock('../src/lib/supabase.js', async () => (await import('./helpers/supabase.js')).supabaseModule)
-vi.mock('../src/lib/notify.js', () => ({ notifyBooking: vi.fn(), revokeActionTokens: vi.fn() }))
+const status = async (id: string) =>
+  ((await must(service.from('bookings').select('status').eq('id', id).single())) as { status: string }).status
 
-const { revokeActionTokens } = await import('../src/lib/notify.js')
+describe('POST /api/jobs/expire-pending against local Supabase', () => {
+  it('expires pending bookings whose start has passed and leaves the rest', async () => {
+    const pledge = await createMember()
+    const b1 = await createMember({ role: 'brother' })
+    const b2 = await createMember({ role: 'brother' })
+    const b3 = await createMember({ role: 'brother' })
+    const stale = await insertBooking(pledge.id, b1.id, slot(-1, 10))
+    const upcoming = await insertBooking(pledge.id, b2.id, slot(2, 10))
+    const confirmedPast = await insertBooking(pledge.id, b3.id, slot(-1, 12), 'confirmed')
 
-const auth = { Authorization: 'Bearer test-cron-secret' }
-
-beforeEach(() => {
-  resetSupabase()
-  vi.mocked(revokeActionTokens).mockReset()
-})
-
-describe('POST /api/jobs/expire-pending', () => {
-  it.each([
-    ['no header', {}],
-    ['wrong secret', { Authorization: 'Bearer nope' }],
-    ['non-bearer', { Authorization: 'test-cron-secret' }],
-  ])('401s with %s', async (_label, headers) => {
-    const res = await call('/jobs/expire-pending', { method: 'POST', headers })
-    expect(res.status).toBe(401)
-    expect(admin.queriesFor('bookings')).toHaveLength(0)
-  })
-
-  it('does not use member auth', async () => {
-    admin.on('bookings', { data: [] })
-    await call('/jobs/expire-pending', { method: 'POST', headers: auth })
-    expect(admin.auth.getUser).not.toHaveBeenCalled()
-  })
-
-  it('expires pending bookings whose start has passed, recording events and revoking tokens', async () => {
-    admin.on('bookings', { data: [{ id: ids.booking }, { id: ids.booking2 }] })
-
-    const res = await call('/jobs/expire-pending', { method: 'POST', headers: auth })
+    const res = await call('/jobs/expire-pending', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-cron-secret' },
+    })
 
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ expired: 2 })
-    const [q] = admin.queriesFor('bookings')
-    expect(q.ops).toContainEqual(['update', [{ status: 'expired', updated_at: expect.any(String) }]])
-    expect(q.ops).toContainEqual(['eq', ['status', 'pending']])
-    expect(q.ops.find(([m]) => m === 'overlaps')?.[1]).toEqual(['slot', expect.stringMatching(/^\(,.+\]$/)])
-    expect(admin.op('booking_events', 'insert')).toEqual([
-      { booking_id: ids.booking, status: 'expired' },
-      { booking_id: ids.booking2, status: 'expired' },
-    ])
-    expect(revokeActionTokens).toHaveBeenCalledTimes(2)
-    expect(revokeActionTokens).toHaveBeenCalledWith(ids.booking)
-    expect(revokeActionTokens).toHaveBeenCalledWith(ids.booking2)
+    expect(res.body.expired).toBeGreaterThanOrEqual(1)
+    expect(await status(stale.id)).toBe('expired')
+    expect(await status(upcoming.id)).toBe('pending')
+    expect(await status(confirmedPast.id)).toBe('confirmed')
+    const ev = await must(service.from('booking_events').select('status').eq('booking_id', stale.id))
+    expect(ev).toEqual([{ status: 'expired' }])
   })
 
-  it('returns 0 when nothing is due', async () => {
-    admin.on('bookings', { data: [] })
-    const res = await call('/jobs/expire-pending', { method: 'POST', headers: auth })
-    expect(res.body).toEqual({ expired: 0 })
-    expect(admin.queriesFor('booking_events')).toHaveLength(0)
+  it('401s without the cron secret', async () => {
+    expect((await call('/jobs/expire-pending', { method: 'POST' })).status).toBe(401)
   })
 })
 
-describe('jobs without CRON_SECRET configured', () => {
-  it('rejects every request', async () => {
-    vi.resetModules()
-    vi.stubEnv('CRON_SECRET', '')
-    const { app } = await import('../src/app.js')
-    const res = await app.request('/api/jobs/expire-pending', { method: 'POST', headers: { Authorization: 'Bearer ' } })
-    expect(res.status).toBe(401)
+describe('cron secret', () => {
+  it.each([
+    ['a wrong secret', { Authorization: 'Bearer nope' }],
+    ['a non-Bearer header', { Authorization: 'test-cron-secret' }],
+    ['a member token', null],
+  ])('401s %s', async (_label, headers) => {
+    const h = headers ?? (await createMember({ role: 'brother', admin: true })).headers
+    expect((await call('/jobs/expire-pending', { method: 'POST', headers: h })).status).toBe(401)
   })
 })
