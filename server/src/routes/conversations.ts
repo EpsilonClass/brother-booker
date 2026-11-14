@@ -1,0 +1,137 @@
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { badRequest, dbError, notFound, unwrap, unwrapFound } from '../lib/errors.js'
+import { supabaseAdmin } from '../lib/supabase.js'
+import { idParam, pagination, uuid, validate } from '../lib/validation.js'
+import type { AuthEnv } from '../middleware/auth.js'
+
+/**
+ * 1:1 direct messages. For live updates the client can subscribe to `messages`
+ * via Supabase Realtime directly — RLS (`messages_read`) already scopes it.
+ */
+export const conversations = new Hono<AuthEnv>()
+  /** The caller's conversations, most recent first, with the other member and an unread flag. */
+  .get('/', async (c) => {
+    const me = c.var.userId
+    const convs = unwrap(
+      await c.var.db
+        .from('conversations')
+        .select('*')
+        .order('last_message_at', { ascending: false, nullsFirst: false }),
+    )
+    if (!convs.length) return c.json([])
+
+    const otherIds = convs.map((cv) => (cv.user_a === me ? cv.user_b : cv.user_a))
+    const [people, reads] = await Promise.all([
+      c.var.db.from('profiles').select('id, full_name, avatar_path, role').in('id', otherIds).then(unwrap),
+      c.var.db
+        .from('conversation_reads')
+        .select('conversation_id, last_read_at')
+        .eq('user_id', me)
+        .in(
+          'conversation_id',
+          convs.map((cv) => cv.id),
+        )
+        .then(unwrap),
+    ])
+    const personById = new Map(people.map((p) => [p.id, p]))
+    const readById = new Map(reads.map((r) => [r.conversation_id, r.last_read_at as string]))
+
+    return c.json(
+      convs.map((cv) => {
+        const lastRead = readById.get(cv.id)
+        return {
+          ...cv,
+          other: personById.get(cv.user_a === me ? cv.user_b : cv.user_a) ?? null,
+          last_read_at: lastRead ?? null,
+          unread: Boolean(cv.last_message_at && (!lastRead || cv.last_message_at > lastRead)),
+        }
+      }),
+    )
+  })
+
+  /** Get-or-create the conversation between the caller and another member. */
+  .post('/', validate('json', z.object({ user_id: uuid })), async (c) => {
+    const me = c.var.userId
+    const other = c.req.valid('json').user_id
+    if (other === me) throw badRequest('You cannot message yourself')
+
+    const { data: target } = await supabaseAdmin.from('profiles').select('active').eq('id', other).maybeSingle()
+    if (!target?.active) throw notFound('Member not found')
+
+    const find = () =>
+      supabaseAdmin
+        .from('conversations')
+        .select('*')
+        .or(`and(user_a.eq.${me},user_b.eq.${other}),and(user_a.eq.${other},user_b.eq.${me})`)
+        .limit(1)
+        .maybeSingle()
+
+    const existing = await find()
+    if (existing.error) throw dbError(existing.error)
+    if (existing.data) return c.json(existing.data)
+
+    // Store the pair in a canonical order so a unique (user_a, user_b) index catches duplicates.
+    const [user_a, user_b] = [me, other].sort()
+    const created = await supabaseAdmin.from('conversations').insert({ user_a, user_b }).select().single()
+    if (created.error?.code === '23505') return c.json(unwrap(await find())) // lost a race
+    return c.json(unwrap(created), 201)
+  })
+
+  /** Messages, newest page first; pass `before` (a created_at) to page back. Returned oldest→newest. */
+  .get('/:id/messages', validate('param', idParam), validate('query', pagination), async (c) => {
+    const { id } = c.req.valid('param')
+    const { limit, before } = c.req.valid('query')
+    unwrapFound(await c.var.db.from('conversations').select('id').eq('id', id).maybeSingle(), 'Conversation not found')
+
+    let q = c.var.db
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', id)
+      .order('created_at', { ascending: false })
+      .limit(limit)
+    if (before) q = q.lt('created_at', before)
+    const rows = unwrap(await q)
+    return c.json({
+      messages: rows.reverse(),
+      next_before: rows.length === limit ? rows[0].created_at : null,
+    })
+  })
+
+  .post(
+    '/:id/messages',
+    validate('param', idParam),
+    validate('json', z.object({ body: z.string().trim().min(1).max(5000) })),
+    async (c) => {
+      const { id } = c.req.valid('param')
+      // Insert as the user so the messages_send policy enforces participation.
+      const { data: message, error } = await c.var.db
+        .from('messages')
+        .insert({ conversation_id: id, sender_id: c.var.userId, body: c.req.valid('json').body })
+        .select()
+        .single()
+      if (error) throw error.code === '42501' ? notFound('Conversation not found') : dbError(error)
+
+      await Promise.all([
+        supabaseAdmin.from('conversations').update({ last_message_at: message.created_at }).eq('id', id),
+        supabaseAdmin
+          .from('conversation_reads')
+          .upsert({ conversation_id: id, user_id: c.var.userId, last_read_at: message.created_at }),
+      ])
+      return c.json(message, 201)
+    },
+  )
+
+  /** Mark the conversation read up to now. */
+  .post('/:id/read', validate('param', idParam), async (c) => {
+    const { id } = c.req.valid('param')
+    unwrapFound(await c.var.db.from('conversations').select('id').eq('id', id).maybeSingle(), 'Conversation not found')
+    const row = unwrap(
+      await supabaseAdmin
+        .from('conversation_reads')
+        .upsert({ conversation_id: id, user_id: c.var.userId, last_read_at: new Date().toISOString() })
+        .select()
+        .single(),
+    )
+    return c.json(row)
+  })
