@@ -1,11 +1,8 @@
 -- =====================================================================
--- BrotherBooker: security fixes + admin tools
+-- Security fixes + admin tools (applied to production 2026-11-14 via SQL editor)
 --
--- Paste the WHOLE file into Supabase > SQL Editor and click Run, once.
--- It is safe to run again (it skips or replaces what already exists).
--- Then save it in the repo as supabase/migrations/<timestamp>_security_and_admin.sql
--- and follow DASHBOARD_CHECKLIST.md: the two hooks MUST be switched on
--- in the dashboard or the sign-in gate below does nothing.
+-- The two Auth hooks below must also be enabled in the dashboard
+-- (Authentication > Hooks); see supabase/README.md.
 --
 -- What it does:
 --   1. Moves citext/btree_gist out of the public schema
@@ -20,7 +17,6 @@
 --  10. ProfilePhotos bucket: 5 MB images only; avatars/<your id>/ only
 -- =====================================================================
 
-begin;
 
 -- ---------------------------------------------------------------------
 -- 1. Extensions out of public (fixes 2 Security Advisor warnings)
@@ -508,5 +504,3 @@ create policy profile_photos_delete on storage.objects
 -- insert into public.roster (email, full_name, class_id, role, is_admin)
 -- select 'yourname@northeastern.edu', 'Your Name', id, 'brother', true
 -- from public.pledge_classes where name = 'Delta';
-
-commit;

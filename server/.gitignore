@@ -1,3 +1,7 @@
+# Frick DS_Store
+**/.DS_Store
+
+
 # dev
 .yarn/
 !.yarn/releases

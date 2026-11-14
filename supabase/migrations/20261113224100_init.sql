@@ -1,9 +1,3 @@
--- =====================================================================
--- KTP Interview Scheduler: initial schema
--- Tables, constraints, grants and baseline RLS.
--- Hooks, booking functions and cron jobs go in later migrations.
--- =====================================================================
-
 create extension if not exists citext;
 create extension if not exists btree_gist;   -- needed for exclusion constraints
 
