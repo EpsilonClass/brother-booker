@@ -9,6 +9,7 @@
     "db:start": "supabase start --workdir .. -x studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor",
     "db:stop": "supabase stop --workdir ..",
     "db:reset": "supabase db reset --workdir ..",
+    "test:check-reqs": "supabase --version && docker --version && docker desktop version && docker info >/dev/null && echo 'All requirements met.'",
     "test:db": "supabase test db --workdir ..",
     "test:full": "./scripts/test-full.sh",
     "test:watch": "vitest",
