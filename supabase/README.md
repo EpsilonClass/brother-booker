@@ -14,8 +14,9 @@ Everything about the database lives here: tables, security rules, functions and 
 | `20261113224100_init.sql` | Core tables, permissions and security rules |
 | `20261113224600_messaging.sql` | 1:1 messaging + realtime |
 | `20261114000000_security_and_admin.sql` | Roster-only sign-in, password block, admin functions, photo rules |
+| `20261114120000_messaging_rules.sql` | Pledge↔brother only messaging, rate limit, edit/delete messages |
 
-These were first run by hand in the dashboard. Production already has all of them.
+The first four were run by hand in the dashboard, and production already has them. Later files need applying to production (see the bottom of this file).
 
 ## Run it on your laptop
 Needs Docker Desktop running. From the repo root:
