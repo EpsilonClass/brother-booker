@@ -1,14 +1,22 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { badRequest, dbError, notFound, unwrap, unwrapFound } from '../lib/errors.js'
-import { supabaseAdmin } from '../lib/supabase.js'
 import { idParam, pagination, uuid, validate } from '../lib/validation.js'
 import type { AuthEnv } from '../middleware/auth.js'
 
 /**
- * 1:1 direct messages. For live updates the client can subscribe to `messages`
- * via Supabase Realtime directly — RLS (`messages_read`) already scopes it.
+ * 1:1 direct messages between a pledge and a brother. Everything runs as the
+ * caller (c.var.db); the database enforces who can message whom, the rate
+ * limit, and the edit/delete rules.
+ *
+ * Live updates: subscribe to the private broadcast channel `conversation:<id>`
+ * (`{ config: { private: true } }`) and listen for the `message` event. It fires
+ * for new, edited and deleted messages. (Postgres-changes on `messages` won't
+ * fire: the table isn't in the realtime publication.)
  */
+const messageBody = z.object({ body: z.string().trim().min(1).max(4000) })
+const messageParam = z.object({ id: uuid, messageId: uuid })
+
 export const conversations = new Hono<AuthEnv>()
   /** The caller's conversations, most recent first, with the other member and an unread flag. */
   .get('/', async (c) => {
@@ -50,32 +58,11 @@ export const conversations = new Hono<AuthEnv>()
     )
   })
 
-  /** Get-or-create the conversation between the caller and another member. */
+  /** Get-or-create the conversation between the caller and another member (pledge <-> brother only). */
   .post('/', validate('json', z.object({ user_id: uuid })), async (c) => {
-    const me = c.var.userId
     const other = c.req.valid('json').user_id
-    if (other === me) throw badRequest('You cannot message yourself')
-
-    const { data: target } = await supabaseAdmin.from('profiles').select('active').eq('id', other).maybeSingle()
-    if (!target?.active) throw notFound('Member not found')
-
-    const find = () =>
-      supabaseAdmin
-        .from('conversations')
-        .select('*')
-        .or(`and(user_a.eq.${me},user_b.eq.${other}),and(user_a.eq.${other},user_b.eq.${me})`)
-        .limit(1)
-        .maybeSingle()
-
-    const existing = await find()
-    if (existing.error) throw dbError(existing.error)
-    if (existing.data) return c.json(existing.data)
-
-    // Store the pair in a canonical order so a unique (user_a, user_b) index catches duplicates.
-    const [user_a, user_b] = [me, other].sort()
-    const created = await supabaseAdmin.from('conversations').insert({ user_a, user_b }).select().single()
-    if (created.error?.code === '23505') return c.json(unwrap(await find())) // lost a race
-    return c.json(unwrap(created), 201)
+    if (other === c.var.userId) throw badRequest('You cannot message yourself')
+    return c.json(unwrap(await c.var.db.rpc('get_or_create_conversation', { other })))
   })
 
   /** Messages, newest page first; pass `before` (a created_at) to page back. Returned oldest→newest. */
@@ -98,40 +85,53 @@ export const conversations = new Hono<AuthEnv>()
     })
   })
 
-  .post(
-    '/:id/messages',
-    validate('param', idParam),
-    validate('json', z.object({ body: z.string().trim().min(1).max(5000) })),
-    async (c) => {
-      const { id } = c.req.valid('param')
-      // Insert as the user so the messages_send policy enforces participation.
-      const { data: message, error } = await c.var.db
-        .from('messages')
-        .insert({ conversation_id: id, sender_id: c.var.userId, body: c.req.valid('json').body })
-        .select()
-        .single()
-      if (error) throw error.code === '42501' ? notFound('Conversation not found') : dbError(error)
+  .post('/:id/messages', validate('param', idParam), validate('json', messageBody), async (c) => {
+    const { id } = c.req.valid('param')
+    // sender_id is filled in by the database from the caller's session.
+    const { data: message, error } = await c.var.db
+      .from('messages')
+      .insert({ conversation_id: id, body: c.req.valid('json').body })
+      .select()
+      .single()
+    if (error) throw error.code === '42501' ? notFound('Conversation not found') : dbError(error)
 
-      await Promise.all([
-        supabaseAdmin.from('conversations').update({ last_message_at: message.created_at }).eq('id', id),
-        supabaseAdmin
-          .from('conversation_reads')
-          .upsert({ conversation_id: id, user_id: c.var.userId, last_read_at: message.created_at }),
-      ])
-      return c.json(message, 201)
-    },
-  )
+    // Sending a message means you've read the conversation up to it.
+    const read = await c.var.db.rpc('mark_read', { conv_id: id })
+    if (read.error) throw dbError(read.error)
+    return c.json(message, 201)
+  })
+
+  /** Edit your own message (within 15 minutes of sending). */
+  .patch('/:id/messages/:messageId', validate('param', messageParam), validate('json', messageBody), async (c) => {
+    const { id, messageId } = c.req.valid('param')
+    const message = unwrap(
+      await c.var.db.rpc('edit_message', { p_message_id: messageId, p_body: c.req.valid('json').body }),
+    )
+    if (message.conversation_id !== id) throw notFound('Message not found')
+    return c.json(message)
+  })
+
+  /** Delete your own message. The other person sees "Message deleted". */
+  .delete('/:id/messages/:messageId', validate('param', messageParam), async (c) => {
+    const { id, messageId } = c.req.valid('param')
+    const message = unwrap(await c.var.db.rpc('delete_message', { p_message_id: messageId }))
+    if (message.conversation_id !== id) throw notFound('Message not found')
+    return c.json(message)
+  })
 
   /** Mark the conversation read up to now. */
   .post('/:id/read', validate('param', idParam), async (c) => {
     const { id } = c.req.valid('param')
-    unwrapFound(await c.var.db.from('conversations').select('id').eq('id', id).maybeSingle(), 'Conversation not found')
-    const row = unwrap(
-      await supabaseAdmin
-        .from('conversation_reads')
-        .upsert({ conversation_id: id, user_id: c.var.userId, last_read_at: new Date().toISOString() })
-        .select()
-        .single(),
+    const read = await c.var.db.rpc('mark_read', { conv_id: id })
+    if (read.error) throw read.error.code === '42501' ? notFound('Conversation not found') : dbError(read.error)
+    return c.json(
+      unwrapFound(
+        await c.var.db
+          .from('conversation_reads')
+          .select('*')
+          .eq('conversation_id', id)
+          .eq('user_id', c.var.userId)
+          .maybeSingle(),
+      ),
     )
-    return c.json(row)
   })
