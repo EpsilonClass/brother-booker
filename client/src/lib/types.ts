@@ -1,0 +1,97 @@
+/** Shapes returned by the Hono API in `server/src/routes`. Keep in sync with the server. */
+
+export type MemberRole = 'pledge' | 'brother'
+
+export type BookingStatus = 'pending' | 'confirmed' | 'declined' | 'cancelled' | 'expired' | 'completed'
+
+/** Where a pledge stands with one brother (GET /profiles/:id/progress). */
+export type ProgressStatus = 'not_started' | 'pending' | 'confirmed' | 'completed' | 'exempt'
+
+export interface TimeRange {
+  start: string
+  end: string
+}
+
+export interface PledgeClass {
+  id: number
+  name: string
+  seq: number
+}
+
+export interface Profile {
+  id: string
+  email: string
+  full_name: string
+  class_id: number
+  role: MemberRole
+  is_admin: boolean
+  active: boolean
+  bio: string
+  avatar_path: string | null
+}
+
+export interface PersonSummary {
+  id: string
+  full_name: string
+  avatar_path: string | null
+  class_id: number
+}
+
+export interface Booking {
+  id: string
+  pledge_id: string
+  brother_id: string
+  slot: TimeRange | null
+  location: string
+  status: BookingStatus
+  rescheduled_from: string | null
+  created_at: string
+  responded_at: string | null
+  pledge: PersonSummary | null
+  brother: PersonSummary | null
+}
+
+export interface ProgressItem {
+  brother: PersonSummary
+  status: ProgressStatus
+  booking_id: string | null
+  exemption_reason: string | null
+}
+
+export interface Progress {
+  total: number
+  done: number
+  remaining: number
+  items: ProgressItem[]
+}
+
+export interface AvailabilityBlock {
+  id: string
+  user_id?: string
+  period: TimeRange
+}
+
+export interface UserAvailability {
+  blocks: { id: string; period: TimeRange }[]
+  busy: TimeRange[]
+}
+
+export interface ConversationSummary {
+  id: string
+  unread: boolean
+  last_message_at: string | null
+  other: { id: string; full_name: string; role: MemberRole } | null
+}
+
+export interface NewBooking {
+  brother_id: string
+  start: string
+  end: string
+  location: string
+}
+
+export interface Reschedule {
+  start: string
+  end: string
+  location?: string
+}
