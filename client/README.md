@@ -1,32 +1,34 @@
-# React + TypeScript + Vite
+# Brother Booker: client
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript + Vite. Win9x look in KTP blue and white, following `docs/STYLE.md`.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev        # http://localhost:5173
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Demo mode vs. real backend
+
+With no Supabase env vars, the app runs in **demo mode**: sample data in memory
+(`src/lib/demo.ts`), and the sign-in screen offers "Pledge view" / "Brother view".
+Nothing is saved.
+
+To use the real backend, copy `.env.example` to `.env.local` and fill in the Supabase
+URL and publishable key, then run the API (`cd ../server && npm run dev`, port 3000).
+Vite proxies `/api` to it. Sign-in is by 6-digit emailed code; locally the code shows
+up in Mailpit at http://127.0.0.1:54324.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/index.css` | Theme tokens, bevels and every component style |
+| `src/ui/` | Buttons, group boxes, combos, progress bar, dialog, tooltip |
+| `src/lib/api.ts` | Typed client for the Hono API (`server/src/routes`), or the demo stand-in |
+| `src/lib/types.ts` | Response shapes; keep in sync with the server |
+| `src/screens/Login.tsx` | Emailed-code sign-in |
+| `src/screens/PledgeHome.tsx` | Next interview, overview / brother detail, brothers grid by class |
+| `src/screens/BrotherHome.tsx` | Next interview, requests list, weekly availability grid |
+| `src/screens/ScheduleDialog.tsx` | Book / reschedule; only offers times inside the brother's availability |
+
+Keyboard: `B` book interview (pledges), `Esc` clear selection / close dialog, `F2` profile.

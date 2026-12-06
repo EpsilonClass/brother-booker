@@ -1,111 +1,561 @@
+/*
+ * Brother Booker: Win9x chrome in Kappa Theta Pi blue and white.
+ * Follows docs/STYLE.md (bevels, wells, group boxes, no radii, no animation),
+ * with the grayscale palette swapped for a blue ramp.
+ */
+@import '@fontsource/ibm-plex-mono/400.css';
+
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  /* Chrome */
+  --face: #bdd0ee;
+  --button: #d3e1f6;
+  --button-hot: #e0eafa;
+  --highlight: #ffffff;
+  --light: #e5edfa;
+  --shadow: #5675a8;
+  --dark-shadow: #071739;
+  --text: #06122e;
+  --text-disabled: #5675a8;
+  --field: #ffffff;
+  --label-muted: #4b6696;
+  --select: #cddcf3;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  /* Display wells: KTP navy */
+  --well: #0a1d47;
+  --well-text: #ffffff;
+  --well-label: #8ea7d2;
+  --well-dim: #3b5587;
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
+  /* Data ramp inside wells */
+  --lvl0: #0f2654;
+  --lvl0-edge: #213f78;
+  --lvl1: #24498b;
+  --lvl2: #3c6fc4;
+  --lvl3: #9cbcee;
+  --lvl4: #ffffff;
+
+  --backdrop: rgb(4 14 36 / 0.4);
+
+  --raised: inset -1px -1px var(--dark-shadow), inset 1px 1px var(--highlight), inset -2px -2px var(--shadow),
+    inset 2px 2px var(--light);
+  --pressed: inset -1px -1px var(--highlight), inset 1px 1px var(--dark-shadow), inset -2px -2px var(--light),
+    inset 2px 2px var(--shadow);
+  --sunken: inset -1px -1px var(--highlight), inset 1px 1px var(--shadow), inset -2px -2px var(--light),
+    inset 2px 2px var(--dark-shadow);
+  --status: inset -1px -1px var(--highlight), inset 1px 1px var(--shadow);
+
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 14px;
+  line-height: 1.4;
   color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
+  background: var(--face);
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0;
+  transition: none !important;
+  animation: none !important;
+}
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+html,
+body {
+  margin: 0;
+  min-width: 1100px;
+  min-height: 700px;
+  height: 100%;
 }
 
 #root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
+  height: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: var(--well);
+  color: var(--well-text);
+}
+
+/* --------------------------------------------------------------- Bevels */
+.raised {
+  box-shadow: var(--raised);
+}
+.sunken {
+  box-shadow: var(--sunken);
+}
+.status-bevel {
+  box-shadow: var(--status);
+}
+
+/* --------------------------------------------------------------- App frame */
+.app {
+  width: 1100px;
+  height: 100%;
+  min-height: 700px;
   display: flex;
   flex-direction: column;
-  box-sizing: border-box;
 }
 
-body {
-  margin: 0;
+.app-body {
+  padding: 14px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
+.muted {
+  color: var(--label-muted);
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+.small {
+  font-size: 12px;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
+.caps {
+  text-transform: uppercase;
+}
+
+/* --------------------------------------------------------------- Buttons */
+.btn {
+  position: relative;
+  min-width: 75px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  background: var(--button);
+  box-shadow: var(--raised);
+  white-space: nowrap;
+  cursor: default;
+  outline: none;
+}
+.btn:hover:not(:disabled) {
+  background: var(--button-hot);
+}
+.btn:hover:not(:disabled)::after,
+.btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px dotted var(--text);
+  pointer-events: none;
+}
+.btn:active:not(:disabled),
+.btn.on {
+  box-shadow: var(--pressed);
+  padding: 1px 9px 0 11px;
+}
+.btn.on {
+  background: var(--light);
+}
+.btn:disabled {
+  color: var(--text-disabled);
+  text-shadow: 1px 1px 0 var(--highlight);
+}
+.btn.default {
+  box-shadow:
+    0 0 0 1px var(--dark-shadow),
+    var(--raised);
+}
+.btn.default:active:not(:disabled) {
+  box-shadow:
+    0 0 0 1px var(--dark-shadow),
+    var(--pressed);
+}
+.btn.small-btn {
+  min-width: 0;
+  height: 22px;
+  padding: 0 8px;
+}
+.btn.square {
+  min-width: 0;
+  width: 26px;
+  padding: 0;
+}
+
+/* Segmented toggles touch with no gap */
+.seg {
+  display: flex;
+}
+
+/* --------------------------------------------------------------- Group box */
+.group {
+  position: relative;
+  border: 1px solid var(--shadow);
+  box-shadow:
+    1px 1px 0 var(--highlight),
+    inset 1px 1px 0 var(--highlight);
+  padding: 18px 16px 14px;
+}
+.group > .caption {
+  position: absolute;
+  top: -10px;
+  left: 8px;
+  padding: 0 2px;
+  background: var(--face);
+  line-height: 18px;
+}
+
+/* --------------------------------------------------------------- Fields */
+.field {
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  background: var(--field);
+  box-shadow: var(--sunken);
+  outline: none;
+}
+.field:focus {
+  outline: 1px dotted var(--text);
+  outline-offset: -5px;
+}
+textarea.field {
+  height: auto;
+  padding: 6px;
+  resize: none;
+}
+
+.combo {
+  position: relative;
+  display: inline-block;
+}
+.combo select {
+  appearance: none;
+  width: 100%;
+  height: 26px;
+  padding: 0 30px 0 6px;
+  border: 0;
+  background: var(--field);
+  box-shadow: var(--sunken);
+  outline: none;
+}
+.combo select:focus {
+  outline: 1px dotted var(--text);
+  outline-offset: -5px;
+}
+.combo select:disabled {
+  color: var(--text-disabled);
+  background: var(--light);
+}
+.combo::after {
+  content: '▼';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 20px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  background: var(--button);
+  box-shadow: var(--raised);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------- Progress bar */
+.progress {
+  width: 150px;
+  height: 22px;
+  padding: 3px;
+  background: var(--field);
+  box-shadow: var(--sunken);
+  display: flex;
+  gap: 2px;
+}
+.progress > i {
+  width: 8px;
+  background: var(--well);
+}
+
+/* --------------------------------------------------------------- Toolbar */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 38px;
+  padding: 0 4px 0 10px;
+  box-shadow: var(--raised);
+}
+.toolbar .sep {
+  align-self: stretch;
+  width: 2px;
+  margin: 6px 0;
+  border-left: 1px solid var(--shadow);
+  border-right: 1px solid var(--highlight);
+}
+.toolbar > * {
+  white-space: nowrap;
+}
+.toolbar .spacer {
+  flex: 1;
+}
+.brand {
+  letter-spacing: 1px;
+}
+
+/* --------------------------------------------------------------- Wells */
+.well {
+  background: var(--well);
+  color: var(--well-text);
+  box-shadow: var(--sunken);
+}
+.lcd {
+  height: 102px;
+  display: grid;
+  place-items: center;
+  font-size: 68px;
+  line-height: 1;
+  letter-spacing: 2px;
+}
+.lcd.dim {
+  color: var(--well-dim);
+}
+
+.banner {
   padding: 4px 8px;
-  background: var(--code-bg);
+  background: var(--well);
+  color: var(--well-text);
+  box-shadow: var(--sunken);
+  cursor: default;
+}
+
+/* --------------------------------------------------------------- Key/value readouts */
+.kv {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  column-gap: 24px;
+  row-gap: 4px;
+  align-content: start;
+}
+.kv > .head {
+  grid-column: 1 / -1;
+  margin-bottom: 4px;
+}
+.kv > .k {
+  color: var(--label-muted);
+}
+
+/* --------------------------------------------------------------- List view */
+.list {
+  background: var(--field);
+  box-shadow: var(--sunken);
+  padding: 2px;
+  overflow-y: auto;
+}
+.list table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.list th {
+  position: sticky;
+  top: 0;
+  height: 22px;
+  padding: 0 6px;
+  text-align: left;
+  font-weight: 400;
+  background: var(--face);
+  box-shadow: var(--raised);
+  white-space: nowrap;
+}
+.list td {
+  height: 28px;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list tr.sel td {
+  background: var(--select);
+}
+.list td.actions {
+  text-align: right;
+  overflow: visible;
+}
+.list td.actions .btn + .btn {
+  margin-left: 4px;
+}
+
+/* --------------------------------------------------------------- Data grid (heatmap-style cells) */
+.cell {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  letter-spacing: 0;
+  color: var(--well-label);
+  background: var(--lvl0);
+  box-shadow: inset 0 0 0 1px var(--lvl0-edge);
+  cursor: default;
+  user-select: none;
+}
+.cell.l1 {
+  background: var(--lvl1);
+  box-shadow: none;
+  color: #c9d8f2;
+}
+.cell.l2 {
+  background: var(--lvl2);
+  box-shadow: none;
+  color: #ffffff;
+}
+.cell.l3 {
+  background: var(--lvl3);
+  box-shadow: none;
+  color: var(--well);
+}
+.cell.l4 {
+  background: var(--lvl4);
+  box-shadow: none;
+  color: var(--well);
+}
+.cell.hatch {
+  background: repeating-linear-gradient(135deg, var(--lvl1) 0 3px, var(--lvl0) 3px 6px);
+  box-shadow: none;
+  color: #c9d8f2;
+}
+.cell.past {
+  opacity: 0.35;
+}
+.cell.today {
+  outline: 1px solid var(--well-label);
+  outline-offset: 1px;
+}
+.cell.selected {
+  outline: 2px solid var(--well-text);
+  outline-offset: 1px;
+  box-shadow: inset 0 0 0 1px var(--well);
+}
+.cell.clickable:hover {
+  outline: 1px solid var(--well-text);
+  outline-offset: 1px;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--well-label);
+}
+.legend .cell {
+  width: 11px;
+  height: 11px;
+}
+.legend .gap {
+  width: 8px;
+}
+
+.well-label {
+  color: var(--well-label);
+}
+.well-dim {
+  color: var(--well-dim);
+}
+
+/* --------------------------------------------------------------- Tooltip */
+.tooltip {
+  position: fixed;
+  z-index: 50;
+  padding: 6px 8px;
+  background: var(--field);
+  color: var(--text);
+  border: 1px solid var(--dark-shadow);
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------- Dialog */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--backdrop);
+  display: grid;
+  place-items: center;
+}
+.dialog {
+  min-width: 380px;
+  padding: 3px;
+  background: var(--face);
+  box-shadow: var(--raised);
+}
+.dialog > .title {
+  padding: 3px 6px;
+  background: var(--well);
+  color: var(--well-text);
+}
+.dialog > .body {
+  padding: 18px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 8px;
+}
+
+.error-text {
+  padding: 4px 8px;
+  background: var(--well);
+  color: var(--well-text);
+  box-shadow: var(--sunken);
+}
+
+/* --------------------------------------------------------------- Status bar */
+.statusbar {
+  margin-top: auto;
+  display: flex;
+  gap: 3px;
+  padding: 3px 2px 2px;
+}
+.statusbar > div {
+  height: 22px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  box-shadow: var(--status);
+  white-space: nowrap;
+}
+.statusbar > div.grow {
+  flex: 1;
+  overflow: hidden;
+}
+
+/* --------------------------------------------------------------- Scrollbars */
+::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+::-webkit-scrollbar-track {
+  background: var(--light);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--button);
+  box-shadow: var(--raised);
+}
+::-webkit-scrollbar-button:single-button {
+  height: 16px;
+  background: var(--button);
+  box-shadow: var(--raised);
 }
