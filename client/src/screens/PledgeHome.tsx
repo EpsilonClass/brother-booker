@@ -277,7 +277,7 @@ function BrotherDialog({
   const bio = profile.data?.bio?.trim()
 
   return (
-    <Dialog title={item.brother.full_name} onClose={onClose} width={480}>
+    <Dialog title={item.brother.full_name} onClose={onClose} width={480} closeButton>
       <div className="row" style={{ gap: 14 }}>
         <PersonIcon size={40} />
         <div>
@@ -310,11 +310,7 @@ function BrotherDialog({
         )}
       </div>
       <div className="dialog-actions">
-        <Button ghost onClick={onMessage}>
-          Message
-        </Button>
-        <span className="spacer" />
-        <Button onClick={onClose}>Close</Button>
+        <Button onClick={onMessage}>Message</Button>
         {item.status === 'not_started' && (
           <Button primary onClick={onBook}>
             Book interview

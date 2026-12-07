@@ -1,4 +1,5 @@
 import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { XIcon } from './icons'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** Filled navy: the main action on a screen or dialog. */
@@ -36,11 +37,14 @@ export function Dialog({
   onClose,
   children,
   width,
+  closeButton,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
   width?: number
+  /** Show an X in the top-right corner, for dialogs with no Cancel/Close action. */
+  closeButton?: boolean
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -56,7 +60,16 @@ export function Dialog({
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-label={title} style={{ width }}>
-        <h2>{title}</h2>
+        {closeButton ? (
+          <div className="dialog-head">
+            <h2>{title}</h2>
+            <Button ghost size="icon" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+              <XIcon />
+            </Button>
+          </div>
+        ) : (
+          <h2>{title}</h2>
+        )}
         {children}
       </div>
     </div>

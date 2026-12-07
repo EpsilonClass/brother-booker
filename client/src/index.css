@@ -626,6 +626,17 @@ select.field:disabled {
   flex-direction: column;
   gap: 20px;
 }
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dialog-head .btn.icon {
+  flex: none;
+  margin: -4px -12px 0 0; /* line the X up with the title and the card's right edge */
+  color: var(--navy);
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
