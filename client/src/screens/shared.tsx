@@ -250,7 +250,9 @@ export function ProfileDialog({
   const [bio, setBio] = useState(me.bio ?? '')
   const save = async () => {
     const p = await status.run('Saving profile', () => api.updateMe({ bio }), 'Profile saved')
-    if (p) onSaved(p)
+    // On failure the status bar shows the error; stay open so the draft isn't lost.
+    if (!p) return
+    onSaved(p)
     onClose()
   }
   return (
@@ -273,7 +275,7 @@ export function ProfileDialog({
           id="bio"
           className="field"
           rows={4}
-          maxLength={2000}
+          maxLength={500}
           value={bio}
           onChange={(e) => setBio(e.target.value)}
         />
