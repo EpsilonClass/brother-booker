@@ -45,12 +45,7 @@ export function Messages({
   const starting = !!startWith && !started.data && !started.error
   const current = selected ?? started.data?.id ?? (starting ? null : (conversations?.[0]?.id ?? null))
 
-  // Keep the list fresh.
-  useEffect(() => {
-    const t = setInterval(reloadConversations, POLL_MS)
-    return () => clearInterval(t)
-  }, [reloadConversations])
-
+  // Home polls the conversation list, so it stays fresh here too.
   const open = conversations?.find((c) => c.id === current) ?? null
 
   return (

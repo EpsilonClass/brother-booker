@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { StatusContext, useAsync, useStatusState } from '../app/hooks'
+import { StatusContext, useAsync, usePolling, useStatusState } from '../app/hooks'
 import { api } from '../lib/api'
 import { DEMO } from '../lib/supabase'
 import type { Profile } from '../lib/types'
@@ -8,7 +8,9 @@ import { Messages } from './Messages'
 import { PledgeHome } from './PledgeHome'
 import { ProfileDialog, StatusLine, TopBar } from './shared'
 
-type View = { kind: 'home' } | { kind: 'messages'; with?: string }
+const CONVERSATIONS_POLL_MS = 5_000
+
+type View ={ kind: 'home' } | { kind: 'messages'; with?: string }
 
 export function Home({
   me,
@@ -31,6 +33,8 @@ export function Home({
   const classes = useAsync(() => api.classes(), [])
   const convs = useAsync(() => api.conversations(), [])
   const unread = convs.data ? convs.data.filter((c) => c.unread).length : null
+  // Keep the unread badge (and the Messages list) fresh on every screen.
+  usePolling(convs.reload, CONVERSATIONS_POLL_MS)
 
   const go = (v: View) => {
     setView(v)
