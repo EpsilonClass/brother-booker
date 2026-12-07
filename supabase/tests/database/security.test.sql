@@ -186,6 +186,14 @@ select is((select count(*)::int from storage.objects where bucket_id = 'ProfileP
   'logged-out visitors cannot see profile pictures');
 reset role;
 
+-- ---------- Emailed confirm/decline links ----------
+-- The server stores these actions as 'confirm' / 'decline' (server/src/lib/notify.ts).
+select is(
+  (select pg_get_constraintdef(oid) from pg_constraint
+    where conrelid = 'public.action_tokens'::regclass and conname = 'action_tokens_action_check'),
+  $$CHECK ((action = ANY (ARRAY['confirm'::text, 'decline'::text])))$$,
+  'action tokens accept exactly the actions the server creates');
+
 -- ---------- Guard for future work ----------
 select is(
   (select array_agg(tablename || '.' || policyname) from pg_policies

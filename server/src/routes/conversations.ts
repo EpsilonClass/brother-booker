@@ -109,13 +109,15 @@ export const conversations = new Hono<AuthEnv>()
   .post(
     '/:id/messages',
     validate('param', idParam),
-    validate('json', z.object({ body: z.string().trim().min(1).max(5000) })),
+    validate('json', z.object({ body: z.string().trim().min(1).max(4000) })),
     async (c) => {
       const { id } = c.req.valid('param')
       // Insert as the user so the messages_send policy enforces participation.
+      // Leave sender_id out: the database fills it from auth.uid(), and users have no
+      // insert permission on that column, so sending it is rejected with 42501.
       const { data: message, error } = await c.var.db
         .from('messages')
-        .insert({ conversation_id: id, sender_id: c.var.userId, body: c.req.valid('json').body })
+        .insert({ conversation_id: id, body: c.req.valid('json').body })
         .select()
         .single()
       if (error) throw error.code === '42501' ? notFound('Conversation not found') : dbError(error)

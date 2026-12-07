@@ -32,10 +32,13 @@ export default function App() {
       if (getDemoRole()) void loadMe()
       return
     }
-    let current: string | undefined
+    // undefined = no session seen yet, null = signed out. Starting at undefined means the
+    // first signed-out check still runs, so the app leaves the loading screen.
+    let current: string | null | undefined
     const onSession = (session: Session | null) => {
-      if (session?.user.id === current) return
-      current = session?.user.id
+      const id = session?.user.id ?? null
+      if (id === current) return
+      current = id
       if (session) void loadMe()
       else setState({ kind: 'signed-out' })
     }
