@@ -130,6 +130,16 @@ function Chat({
   const messages = [...older, ...latest.filter((m) => !older.some((o) => o.id === m.id))]
   const before = olderBefore === undefined ? (page.data?.next_before ?? null) : olderBefore
 
+  // Read receipt under the latest message when it's ours: "Seen" once they've read past it.
+  const last = messages[messages.length - 1]
+  const seenAt = conversation.other_last_read_at
+  const receipt =
+    last?.sender_id === me.id
+      ? seenAt && new Date(seenAt).getTime() >= new Date(last.created_at).getTime()
+        ? `Seen ${when(seenAt)}`
+        : 'Sent'
+      : null
+
   // Stay pinned to the newest message unless the user scrolled up to read.
   useLayoutEffect(() => {
     const el = scroller.current
@@ -210,6 +220,7 @@ function Chat({
             </div>
           )
         })}
+        {receipt && <div className="receipt">{receipt}</div>}
       </div>
 
       {error && <div className="error-text" style={{ margin: '0 20px' }}>{error}</div>}

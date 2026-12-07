@@ -75,7 +75,17 @@ interface Store {
   bookings: Omit<Booking, 'pledge' | 'brother'>[]
   blocks: (AvailabilityBlock & { user_id: string })[]
   exemptions: { pledge_id: string; brother_id: string; reason: string }[]
-  convs: { id: string; user_a: string; user_b: string; last_message_at: string | null; my_last_read: string | null }[]
+  convs: {
+    id: string
+    user_a: string
+    user_b: string
+    last_message_at: string | null
+    my_last_read: string | null
+    /** When the other person last read the conversation. */
+    their_read: string | null
+    /** A read that "happens" a few seconds after we send, so receipts can be seen in the demo. */
+    their_read_later: string | null
+  }[]
   messages: Message[]
 }
 
@@ -188,7 +198,7 @@ function build(role: MemberRole): Store {
   const convs: Store['convs'] = []
   const messages: Message[] = []
   type Line = [mine: boolean, body: string, minutesAgo: number]
-  const chat = (other: Profile, lines: Line[], read: boolean) => {
+  const chat = (other: Profile, lines: Line[], read: boolean, theyReadMinutesAgo?: number) => {
     const cid = id('c')
     for (const [mine, body, ago] of lines) {
       messages.push({
@@ -200,7 +210,18 @@ function build(role: MemberRole): Store {
       })
     }
     const last = iso(Date.now() - lines[lines.length - 1][2] * MINUTE)
-    convs.push({ id: cid, user_a: me.id, user_b: other.id, last_message_at: last, my_last_read: read ? last : null })
+    // By default they've read up to their own latest message.
+    const theirLast = [...lines].reverse().find((l) => !l[0])
+    const theyRead = theyReadMinutesAgo ?? theirLast?.[2]
+    convs.push({
+      id: cid,
+      user_a: me.id,
+      user_b: other.id,
+      last_message_at: last,
+      my_last_read: read ? last : null,
+      their_read: theyRead === undefined ? null : iso(Date.now() - theyRead * MINUTE),
+      their_read_later: null,
+    })
   }
   const otherIn = (b: Store['bookings'][number]) =>
     people.find((p) => p.id === (role === 'pledge' ? b.brother_id : b.pledge_id))!
@@ -211,7 +232,7 @@ function build(role: MemberRole): Store {
       [false, 'Yep, see you there. Bring any questions you have about the chapter!', 95],
       [false, 'Feel free to grab a coffee on the way, no rush.', 94],
     ], false)
-    chat(c, [[true, 'Hi, I just sent a request for later this week. Let me know if another time works better.', 600]], true)
+    chat(c, [[true, 'Hi, I just sent a request for later this week. Let me know if another time works better.', 600]], true, 550)
     chat(b, [
       [false, 'Hey, I might be a few minutes late on our day, sorry in advance.', 2900],
       [true, 'No worries at all, thanks for the heads up!', 2880],
@@ -465,6 +486,8 @@ export const demoApi: Api = {
           return {
             id: c.id,
             unread: !!c.last_message_at && (!c.my_last_read || c.last_message_at > c.my_last_read),
+            other_last_read_at:
+              c.their_read_later && c.their_read_later <= iso(Date.now()) ? c.their_read_later : c.their_read,
             last_message_at: c.last_message_at,
             other: o ? { id: o.id, full_name: o.full_name, role: o.role } : null,
           }
@@ -478,7 +501,7 @@ export const demoApi: Api = {
     if (!s.people.some((p) => p.id === userId)) return fail('Member not found')
     let c = s.convs.find((x) => x.user_a === userId || x.user_b === userId)
     if (!c) {
-      c = { id: id('c'), user_a: s.me.id, user_b: userId, last_message_at: null, my_last_read: null }
+      c = { id: id('c'), user_a: s.me.id, user_b: userId, last_message_at: null, my_last_read: null, their_read: null, their_read_later: null }
       s.convs.push(c)
     }
     return wait({ id: c.id, user_a: c.user_a, user_b: c.user_b, last_message_at: c.last_message_at })
@@ -504,6 +527,9 @@ export const demoApi: Api = {
     s.messages.push(m)
     c.last_message_at = m.created_at
     c.my_last_read = m.created_at
+    // Pretend the other person reads it a few seconds later.
+    if (c.their_read_later && c.their_read_later <= m.created_at) c.their_read = c.their_read_later
+    c.their_read_later = iso(Date.now() + 6000)
     return wait(m)
   },
 

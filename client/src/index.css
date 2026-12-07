@@ -791,3 +791,9 @@ select.field:disabled {
   padding: 0 6px;
   font-size: 12px;
 }
+.receipt {
+  align-self: flex-end;
+  margin-top: -2px;
+  font-size: 12px;
+  color: var(--muted);
+}

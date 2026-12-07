@@ -80,6 +80,8 @@ export interface ConversationSummary {
   id: string
   unread: boolean
   last_message_at: string | null
+  /** How far the other person has read; null if they haven't opened it. Drives "Seen". */
+  other_last_read_at: string | null
   other: { id: string; full_name: string; role: MemberRole } | null
 }
 
