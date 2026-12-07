@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useAsync, useHotkeys, useNow, useStatus } from '../app/hooks'
+import { useAsync, useNow, useStatus } from '../app/hooks'
 import { api } from '../lib/api'
 import type { AvailabilityBlock, Booking, PledgeClass, Profile, TimeRange } from '../lib/types'
 import {
@@ -18,14 +18,13 @@ import { Button } from '../ui/controls'
 import { CheckIcon, ChevronIcon, XIcon } from '../ui/icons'
 import { useTooltip } from '../ui/useTooltip'
 import { ScheduleDialog } from './ScheduleDialog'
-import { ConfirmDialog, PersonCard, ProfileDialog, StatusLine, TopBar, WeekGrid } from './shared'
+import { ConfirmDialog, PersonCard, WeekGrid } from './shared'
 import { shortWhen } from './util'
 
 type DialogState =
   | { kind: 'reschedule'; booking: Booking }
   | { kind: 'cancel'; booking: Booking }
   | { kind: 'decline'; booking: Booking }
-  | { kind: 'profile' }
   | null
 
 const isOpen = (b: Booking) => b.status === 'pending' || b.status === 'confirmed'
@@ -34,16 +33,11 @@ const endMs = (b: Booking) => (b.slot ? new Date(b.slot.end).getTime() : 0)
 
 export function BrotherHome({
   me,
-  classes,
-  unread,
-  onSignOut,
-  onProfileChange,
+  onMessage,
 }: {
   me: Profile
   classes: PledgeClass[]
-  unread: number | null
-  onSignOut: () => void
-  onProfileChange: (p: Profile) => void
+  onMessage: (userId: string) => void
 }) {
   const status = useStatus()
   const bookings = useAsync(() => api.bookings(), [me.id])
@@ -55,7 +49,6 @@ export function BrotherHome({
   const requests = all.filter((b) => b.status === 'pending' && endMs(b) > now).sort((a, b) => startMs(a) - startMs(b))
   const upcoming = all.filter((b) => b.status === 'confirmed').sort((a, b) => startMs(a) - startMs(b))
   const completed = all.filter((b) => b.status === 'completed').sort((a, b) => startMs(b) - startMs(a))
-  const myClass = classes.find((c) => c.id === me.class_id)?.name
 
   const act = async (label: string, done: string, fn: () => Promise<unknown>) => {
     await status.run(label, fn, done)
@@ -66,12 +59,8 @@ export function BrotherHome({
   const complete = (b: Booking) =>
     act('Saving', `Marked interview with ${b.pledge?.full_name} done`, () => api.completeBooking(b.id))
 
-  useHotkeys({ F2: () => setDialog({ kind: 'profile' }) }, dialog === null)
-
   return (
     <>
-      <TopBar me={me} unread={unread} onProfile={() => setDialog({ kind: 'profile' })} onSignOut={onSignOut} />
-
       <main className="page">
         <div className="columns">
           <section className="column">
@@ -88,6 +77,10 @@ export function BrotherHome({
                   right={b.slot && shortWhen(b.slot.start)}
                 >
                   <div className="actions">
+                    <Button size="small" ghost onClick={() => onMessage(b.pledge_id)}>
+                      Message
+                    </Button>
+                    <span className="spacer" />
                     {startMs(b) <= now ? (
                       <Button size="small" primary onClick={() => complete(b)}>
                         Mark done
@@ -141,6 +134,10 @@ export function BrotherHome({
                   right={b.slot && shortWhen(b.slot.start)}
                 >
                   <div className="actions">
+                    <Button size="small" ghost onClick={() => onMessage(b.pledge_id)}>
+                      Message
+                    </Button>
+                    <span className="spacer" />
                     <Button
                       primary
                       size="icon"
@@ -174,8 +171,6 @@ export function BrotherHome({
         />
       </main>
 
-      <StatusLine />
-
       {dialog?.kind === 'reschedule' && (
         <ScheduleDialog
           mode={{ kind: 'reschedule', booking: dialog.booking, byBrother: true }}
@@ -202,9 +197,6 @@ export function BrotherHome({
           }
           onClose={() => setDialog(null)}
         />
-      )}
-      {dialog?.kind === 'profile' && (
-        <ProfileDialog me={me} className={myClass} onSaved={onProfileChange} onClose={() => setDialog(null)} />
       )}
     </>
   )

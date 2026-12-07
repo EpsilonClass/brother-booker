@@ -61,6 +61,9 @@ most, light gray for structure, muted gray for secondary text.
 - **Dialog:** white, 16px radius, soft shadow over a navy scrim. Title is the heading;
   actions sit bottom-right with the primary action last.
 - **Tooltip:** small navy box with white text.
+- **Messages:** conversation list on the left (unread shown bold with a navy dot),
+  chat on the right. Your messages are navy bubbles on the right; theirs are light gray
+  on the left. Enter sends, Shift+Enter adds a line.
 
 ## 5. Don'ts
 

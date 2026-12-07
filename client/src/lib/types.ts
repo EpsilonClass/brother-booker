@@ -83,6 +83,28 @@ export interface ConversationSummary {
   other: { id: string; full_name: string; role: MemberRole } | null
 }
 
+export interface Conversation {
+  id: string
+  user_a: string
+  user_b: string
+  last_message_at: string | null
+}
+
+export interface Message {
+  id: string
+  conversation_id: string
+  sender_id: string
+  body: string
+  created_at: string
+}
+
+export interface MessagePage {
+  /** Oldest to newest. */
+  messages: Message[]
+  /** Pass as `before` to load the page before this one; null when there is nothing older. */
+  next_before: string | null
+}
+
 export interface NewBooking {
   brother_id: string
   start: string

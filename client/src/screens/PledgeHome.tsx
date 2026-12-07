@@ -6,7 +6,7 @@ import { addDays, formatDay, formatSpan, formatTime, startOfWeek } from '../lib/
 import { Button, Dialog } from '../ui/controls'
 import { PersonIcon } from '../ui/icons'
 import { ScheduleDialog, type ScheduleMode } from './ScheduleDialog'
-import { ConfirmDialog, PersonCard, ProfileDialog, StatusLine, TopBar } from './shared'
+import { ConfirmDialog, PersonCard } from './shared'
 import { shortWhen } from './util'
 
 const STATUS_LABEL: Record<ProgressStatus, string> = {
@@ -21,21 +21,16 @@ type DialogState =
   | { kind: 'schedule'; mode: ScheduleMode }
   | { kind: 'cancel'; booking: Booking }
   | { kind: 'brother'; id: string }
-  | { kind: 'profile' }
   | null
 
 export function PledgeHome({
   me,
   classes,
-  unread,
-  onSignOut,
-  onProfileChange,
+  onMessage,
 }: {
   me: Profile
   classes: PledgeClass[]
-  unread: number | null
-  onSignOut: () => void
-  onProfileChange: (p: Profile) => void
+  onMessage: (userId: string) => void
 }) {
   const status = useStatus()
   const progress = useAsync(() => api.progress(me.id), [me.id])
@@ -65,6 +60,15 @@ export function PledgeHome({
     .sort((a, b) => a.slot!.start.localeCompare(b.slot!.start))
   const bookable = items.filter((i) => i.status === 'not_started').map((i) => i.brother)
   const shown = items.filter((i) => classFilter === 'all' || i.brother.class_id === classFilter)
+  // Brother cards grouped by class, newest class (highest seq) first; brothers in an unknown class go last.
+  const byClass = [
+    ...[...classes].sort((a, b) => b.seq - a.seq).map((c) => ({ id: c.id, name: c.name })),
+    ...[...new Set(shown.map((i) => i.brother.class_id))]
+      .filter((id) => !classes.some((c) => c.id === id))
+      .map((id) => ({ id, name: className(id) })),
+  ]
+    .map((c) => ({ ...c, items: shown.filter((i) => i.brother.class_id === c.id) }))
+    .filter((g) => g.items.length)
   const brotherItem = dialog?.kind === 'brother' ? items.find((i) => i.brother.id === dialog.id) : undefined
 
   const openBook = (brotherId?: string) =>
@@ -74,12 +78,11 @@ export function PledgeHome({
   const openBrother = (i: ProgressItem) =>
     i.status === 'not_started' ? openBook(i.brother.id) : setDialog({ kind: 'brother', id: i.brother.id })
 
-  useHotkeys({ b: () => openBook(), F2: () => setDialog({ kind: 'profile' }) }, dialog === null)
+  useHotkeys({ b: () => openBook() }, dialog === null)
 
   const total = progress.data?.total ?? 0
   const done = progress.data?.done ?? 0
   const pending = items.filter((i) => i.status === 'pending').length
-  const myClass = classes.find((c) => c.id === me.class_id)?.name
 
   // Group upcoming interviews by week.
   const weekStart = startOfWeek(new Date(now)).getTime()
@@ -99,8 +102,6 @@ export function PledgeHome({
 
   return (
     <>
-      <TopBar me={me} unread={unread} onProfile={() => setDialog({ kind: 'profile' })} onSignOut={onSignOut} />
-
       <main className="page pledge-layout">
         <section className="stack" style={{ gap: 24 }}>
           <h1>Dashboard</h1>
@@ -133,7 +134,8 @@ export function PledgeHome({
               onChange={(e) => setClassFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
             >
               <option value="all">All classes</option>
-              {classes
+              {[...classes]
+                .sort((a, b) => b.seq - a.seq)
                 .filter((c) => items.some((i) => i.brother.class_id === c.id))
                 .map((c) => (
                   <option key={c.id} value={c.id}>
@@ -147,15 +149,28 @@ export function PledgeHome({
             {progress.error ? (
               <div className="error-text">{progress.error}</div>
             ) : view === 'brothers' ? (
-              <div className="brother-grid">
-                {shown.map((i) => (
-                  <PersonCard
-                    key={i.brother.id}
-                    name={i.brother.full_name}
-                    left={STATUS_LABEL[i.status]}
-                    done={i.status === 'completed' || i.status === 'exempt'}
-                    onClick={() => openBrother(i)}
-                  />
+              <div className="class-groups">
+                {byClass.map(({ id, name, items }) => (
+                  <div key={id} className="class-group">
+                    <div className="class-head">
+                      <h3>{name}</h3>
+                      <span className="muted small">
+                        {items.filter((i) => i.status === 'completed' || i.status === 'exempt').length}/{items.length}{' '}
+                        done
+                      </span>
+                    </div>
+                    <div className="brother-grid">
+                      {items.map((i) => (
+                        <PersonCard
+                          key={i.brother.id}
+                          name={i.brother.full_name}
+                          left={STATUS_LABEL[i.status]}
+                          done={i.status === 'completed' || i.status === 'exempt'}
+                          onClick={() => openBrother(i)}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : (
@@ -188,8 +203,6 @@ export function PledgeHome({
           </div>
         </aside>
       </main>
-
-      <StatusLine />
 
       {dialog?.kind === 'schedule' && (
         <ScheduleDialog
@@ -228,11 +241,9 @@ export function PledgeHome({
           onBook={() => openBook(brotherItem.brother.id)}
           onReschedule={openReschedule}
           onCancel={(b) => setDialog({ kind: 'cancel', booking: b })}
+          onMessage={() => onMessage(brotherItem.brother.id)}
           onClose={() => setDialog(null)}
         />
-      )}
-      {dialog?.kind === 'profile' && (
-        <ProfileDialog me={me} className={myClass} onSaved={onProfileChange} onClose={() => setDialog(null)} />
       )}
     </>
   )
@@ -249,6 +260,7 @@ function BrotherDialog({
   onBook,
   onReschedule,
   onCancel,
+  onMessage,
   onClose,
 }: {
   item: ProgressItem
@@ -257,6 +269,7 @@ function BrotherDialog({
   onBook: () => void
   onReschedule: (b: Booking) => void
   onCancel: (b: Booking) => void
+  onMessage: () => void
   onClose: () => void
 }) {
   const profile = useAsync(() => api.profile(item.brother.id), [item.brother.id])
@@ -297,6 +310,10 @@ function BrotherDialog({
         )}
       </div>
       <div className="dialog-actions">
+        <Button ghost onClick={onMessage}>
+          Message
+        </Button>
+        <span className="spacer" />
         <Button onClick={onClose}>Close</Button>
         {item.status === 'not_started' && (
           <Button primary onClick={onBook}>

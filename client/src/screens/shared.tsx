@@ -13,11 +13,17 @@ import { roleLabel } from './util'
 export function TopBar({
   me,
   unread,
+  page,
+  onDashboard,
+  onMessages,
   onProfile,
   onSignOut,
 }: {
   me: Profile
   unread: number | null
+  page: 'dashboard' | 'messages'
+  onDashboard: () => void
+  onMessages: () => void
   onProfile: () => void
   onSignOut: () => void
 }) {
@@ -25,7 +31,26 @@ export function TopBar({
     <header className="topbar">
       <span className="brand">Brother Booker</span>
       <span className="spacer" />
-      {!!unread && <span className="tag">{unread} new message{unread === 1 ? '' : 's'}</span>}
+      <Button
+        ghost
+        size="small"
+        className={page === 'dashboard' ? 'on' : ''}
+        aria-current={page === 'dashboard' ? 'page' : undefined}
+        onClick={onDashboard}
+      >
+        Dashboard
+      </Button>
+      <Button
+        ghost
+        size="small"
+        className={page === 'messages' ? 'on' : ''}
+        aria-current={page === 'messages' ? 'page' : undefined}
+        onClick={onMessages}
+        aria-label={unread ? `Messages, ${unread} unread` : 'Messages'}
+      >
+        Messages
+        {!!unread && <span className="badge">{unread}</span>}
+      </Button>
       <span className="who">
         {me.full_name}
         {me.is_admin ? ' · Admin' : ''}
