@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { setDemoRole } from '../lib/demo'
 import { DEMO, supabase } from '../lib/supabase'
 import type { MemberRole } from '../lib/types'
-import { Button, GroupBox } from '../ui/controls'
+import { Button } from '../ui/controls'
 
 /**
  * Sign-in by emailed 6-digit code (passwords are refused by the access-token hook).
@@ -14,7 +14,6 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
   const [step, setStep] = useState<'email' | 'code'>('email')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(notice ?? null)
-  const [status, setStatus] = useState('Ready')
 
   const normalized = email.trim().toLowerCase()
   const validEmail = /^[^@\s]+@northeastern\.edu$/.test(normalized)
@@ -24,16 +23,13 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
     if (!supabase || !validEmail) return
     setBusy(true)
     setError(null)
-    setStatus('Sending code...')
     const { error } = await supabase.auth.signInWithOtp({ email: normalized, options: { shouldCreateUser: true } })
     setBusy(false)
     if (error) {
       setError(error.message)
-      setStatus('Ready')
       return
     }
     setStep('code')
-    setStatus(`Code sent to ${normalized}`)
   }
 
   async function verify(e: FormEvent) {
@@ -41,13 +37,9 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
     if (!supabase) return
     setBusy(true)
     setError(null)
-    setStatus('Signing in...')
     const { error } = await supabase.auth.verifyOtp({ email: normalized, token: code.trim(), type: 'email' })
     setBusy(false)
-    if (error) {
-      setError(error.message)
-      setStatus('Ready')
-    }
+    if (error) setError(error.message)
     // On success App picks up the new session from onAuthStateChange.
   }
 
@@ -58,90 +50,88 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
 
   return (
     <div className="app">
-      <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
-        <div className="dialog" style={{ width: 460 }}>
-          <div className="title">Brother Booker</div>
-          <div className="body">
-            <div className="well lcd" style={{ height: 92, fontSize: 56 }} aria-label="Kappa Theta Pi">
-              KTP
-            </div>
-
+      <div className="auth">
+        <div className="auth-inner">
+          <span className="brand">Brother Booker</span>
+          <h1>Log In</h1>
+          <div className="card">
             {error && <div className="error-text">{error}</div>}
 
             {DEMO ? (
-              <GroupBox caption="Demo">
-                <div className="row">
-                  <Button primary onClick={() => demo('pledge')}>
-                    Pledge view
+              <>
+                <p className="muted">Demo mode: sample data, nothing is saved.</p>
+                <div className="stack">
+                  <Button primary block onClick={() => demo('pledge')}>
+                    Continue as pledge
                   </Button>
-                  <Button onClick={() => demo('brother')}>Brother view</Button>
+                  <Button block onClick={() => demo('brother')}>
+                    Continue as brother
+                  </Button>
                 </div>
-              </GroupBox>
+              </>
             ) : step === 'email' ? (
-              <form onSubmit={sendCode} style={{ display: 'contents' }}>
-                <GroupBox caption="Sign in">
-                  <div className="form">
-                    <label htmlFor="email">Email</label>
-                    <input
-                      id="email"
-                      className="field"
-                      type="email"
-                      autoComplete="email"
-                      autoFocus
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                  </div>
-                </GroupBox>
-                <div className="row">
-                  <Button type="submit" primary disabled={busy || !validEmail}>
-                    Send code
-                  </Button>
+              <form onSubmit={sendCode} className="stack" style={{ gap: 24 }}>
+                <div>
+                  <label className="label" htmlFor="email">
+                    Email
+                  </label>
+                  <input
+                    id="email"
+                    className="field"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@northeastern.edu"
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
                 </div>
+                <Button type="submit" primary block disabled={busy || !validEmail}>
+                  {busy ? 'Sending...' : 'Send code'}
+                </Button>
+                <p className="muted small">We'll email you a 6-digit sign-in code.</p>
               </form>
             ) : (
-              <form onSubmit={verify} style={{ display: 'contents' }}>
-                <GroupBox caption="Sign in">
-                  <div className="form">
-                    <span>Email</span>
-                    <span>{normalized}</span>
-                    <label htmlFor="code">Code</label>
-                    <input
-                      id="code"
-                      className="field"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      autoFocus
-                      maxLength={6}
-                      value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                      style={{ width: 110, letterSpacing: 4 }}
-                    />
-                  </div>
-                </GroupBox>
-                <div className="row">
-                  <Button type="submit" primary disabled={busy || code.length !== 6}>
-                    Sign in
-                  </Button>
-                  <Button
+              <form onSubmit={verify} className="stack" style={{ gap: 24 }}>
+                <div>
+                  <label className="label" htmlFor="code">
+                    Code
+                  </label>
+                  <input
+                    id="code"
+                    className="field"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="6-digit code"
+                    autoFocus
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                    style={{ letterSpacing: code ? 6 : undefined }}
+                  />
+                  <p className="muted small" style={{ marginTop: 8 }}>
+                    Sent to {normalized}
+                  </p>
+                </div>
+                <Button type="submit" primary block disabled={busy || code.length !== 6}>
+                  {busy ? 'Signing in...' : 'Sign In'}
+                </Button>
+                <div>
+                  <button
+                    type="button"
+                    className="link"
                     onClick={() => {
                       setStep('email')
                       setCode('')
-                      setStatus('Ready')
                     }}
                   >
-                    Back
-                  </Button>
+                    Use a different email
+                  </button>
                 </div>
               </form>
             )}
           </div>
         </div>
-      </div>
-      <div className="statusbar">
-        <div>{busy ? 'Working' : 'Ready'}</div>
-        <div className="grow">{DEMO ? 'Demo mode: sample data, nothing is saved' : status}</div>
-        <div>Kappa Theta Pi</div>
       </div>
     </div>
   )

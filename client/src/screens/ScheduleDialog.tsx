@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react'
 import { useAsync, useStatus } from '../app/hooks'
 import { api, errorMessage } from '../lib/api'
 import type { Booking, TimeRange, UserAvailability } from '../lib/types'
-import { DAY, MINUTE, formatDay, formatTime, overlaps, startOfDay } from '../lib/time'
-import { Button, Combo, Dialog, GroupBox } from '../ui/controls'
+import { DAY, MINUTE, addDays, formatDay, formatTime, overlaps, startOfDay, startOfWeek } from '../lib/time'
+import { Button, Dialog } from '../ui/controls'
+import { ChevronIcon } from '../ui/icons'
+import { WeekGrid } from './shared'
 
 const STEP = 30 * MINUTE
 const HORIZON = 14 * DAY
@@ -77,7 +79,6 @@ export function ScheduleDialog({
     return LENGTHS.includes(m) ? m : 30
   })
   const [location, setLocation] = useState(rescheduling?.location ?? '')
-  const [dayKey, setDayKey] = useState<string>('')
   const [start, setStart] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -99,20 +100,23 @@ export function ScheduleDialog({
     [avail.data, freeform, lengthMin, myBusy, now],
   )
 
-  const days = useMemo(() => {
-    const map = new Map<string, number[]>()
-    for (const s of starts) {
-      const k = startOfDay(new Date(s)).toISOString()
-      map.set(k, [...(map.get(k) ?? []), s])
-    }
-    return map
-  }, [starts])
+  const startSet = useMemo(() => new Set(starts), [starts])
+  const time = start !== null && startSet.has(start) ? start : null
 
-  // Keep the chosen day/time valid as inputs change.
-  const day = days.has(dayKey) ? dayKey : ([...days.keys()][0] ?? '')
-  const times = days.get(day) ?? []
-  const time = start !== null && times.includes(start) ? start : (times[0] ?? null)
+  // Weeks shown in the grid: the one containing now, and the next one (the 14-day horizon).
+  const [week, setWeek] = useState(0)
+  const weekStart = addDays(startOfWeek(new Date(now)), week * 7)
+  const days = Array.from({ length: 7 }, (_, d) => addDays(weekStart, d))
+  // Rows: whole hours spanning every open start (both weeks, so the grid doesn't jump), 9 AM - 9 PM if none.
+  const minutesOf = (t: number) => (t - startOfDay(new Date(t)).getTime()) / MINUTE
+  const firstHour = starts.length ? Math.floor(Math.min(...starts.map(minutesOf)) / 60) : 9
+  const lastHour = starts.length ? Math.ceil((Math.max(...starts.map(minutesOf)) + 30) / 60) : 21
+  const rows = (lastHour - firstHour) * 2
+  const slotStart = (day: number, row: number) => days[day].getTime() + firstHour * 60 * MINUTE + row * STEP
+
   const loading = !freeform && !!brotherId && avail.data === null && !avail.error
+  const brotherName =
+    mode.kind === 'book' ? mode.brothers.find((b) => b.id === brotherId)?.full_name : rescheduling?.brother?.full_name
 
   async function submit() {
     if (time === null || !location.trim()) return
@@ -142,20 +146,22 @@ export function ScheduleDialog({
   }
 
   const other = rescheduling ? (freeform ? rescheduling.pledge : rescheduling.brother) : null
+  const first = (brotherName ?? 'Brother').split(' ')[0]
 
   return (
-    <Dialog title={rescheduling ? 'Reschedule interview' : 'Book interview'} onClose={onClose} width={500}>
-      <GroupBox caption="Interview">
-        <div className="form">
-          <label htmlFor="sd-brother">{freeform ? 'Pledge' : 'Brother'}</label>
+    <Dialog title={rescheduling ? 'Reschedule interview' : 'Book a brother'} onClose={onClose} width={720}>
+      <div className="row" style={{ gap: 16, alignItems: 'flex-end' }}>
+        <div style={{ flex: 1 }}>
+          <label className="label" htmlFor="sd-brother">
+            {freeform ? 'Pledge' : 'Brother'}
+          </label>
           {mode.kind === 'book' ? (
-            <Combo
+            <select
               id="sd-brother"
-              width={300}
+              className="field sm"
               value={brotherId}
               onChange={(e) => {
                 setBrotherId(e.target.value)
-                setDayKey('')
                 setStart(null)
               }}
             >
@@ -164,84 +170,100 @@ export function ScheduleDialog({
                   {b.full_name}
                 </option>
               ))}
-            </Combo>
+            </select>
           ) : (
-            <span>{other?.full_name}</span>
+            <div style={{ height: 36, display: 'flex', alignItems: 'center' }}>{other?.full_name}</div>
           )}
-
-          <label htmlFor="sd-length">Length</label>
-          <div className="row">
-            <Combo id="sd-length" width={90} value={lengthMin} onChange={(e) => setLengthMin(Number(e.target.value))}>
-              {LENGTHS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Combo>
-            <span>minutes</span>
-          </div>
         </div>
-      </GroupBox>
-
-      <GroupBox caption="Time">
-        <div className="form">
-          <label htmlFor="sd-day">Day</label>
-          <Combo
-            id="sd-day"
-            width={300}
-            value={day}
-            disabled={!days.size}
-            onChange={(e) => {
-              setDayKey(e.target.value)
-              setStart(null)
-            }}
+        <div style={{ width: 140 }}>
+          <label className="label" htmlFor="sd-length">
+            Length
+          </label>
+          <select
+            id="sd-length"
+            className="field sm"
+            value={lengthMin}
+            onChange={(e) => setLengthMin(Number(e.target.value))}
           >
-            {!days.size && <option value="">{loading ? 'Loading...' : 'No open times'}</option>}
-            {[...days.entries()].map(([k, v]) => (
-              <option key={k} value={k}>
-                {formatDay(k)} ({v.length} open)
+            {LENGTHS.map((m) => (
+              <option key={m} value={m}>
+                {m} minutes
               </option>
             ))}
-          </Combo>
-
-          <label htmlFor="sd-time">Start</label>
-          <Combo
-            id="sd-time"
-            width={160}
-            value={time ?? ''}
-            disabled={!times.length}
-            onChange={(e) => setStart(Number(e.target.value))}
-          >
-            {times.map((t) => (
-              <option key={t} value={t}>
-                {formatTime(new Date(t))}
-              </option>
-            ))}
-          </Combo>
+          </select>
         </div>
-      </GroupBox>
+      </div>
 
-      <GroupBox caption="Place">
-        <div className="form">
-          <label htmlFor="sd-loc">Location</label>
+      <div>
+        <h3>{freeform ? 'Pick a new time' : `${first}'s Availability`}</h3>
+        <p className="muted small" style={{ marginTop: 4 }}>
+          {loading
+            ? 'Loading...'
+            : starts.length
+              ? 'Shaded timeslots indicate availability. Click one to choose it.'
+              : 'No open times in the next two weeks.'}
+        </p>
+      </div>
+
+      <div className="row">
+        <Button ghost size="small" disabled={week === 0} onClick={() => setWeek(0)} aria-label="This week">
+          <ChevronIcon dir="left" />
+        </Button>
+        <span style={{ minWidth: 100, textAlign: 'center', fontWeight: 500 }}>{week === 0 ? 'This week' : 'Next week'}</span>
+        <Button ghost size="small" disabled={week === 1} onClick={() => setWeek(1)} aria-label="Next week">
+          <ChevronIcon dir="right" />
+        </Button>
+      </div>
+
+      <div style={{ maxHeight: 340, overflowY: 'auto', paddingTop: 6 }}>
+        <WeekGrid
+          days={days}
+          rows={rows}
+          firstMinute={firstHour * 60}
+          stepMin={30}
+          today={new Date(now).toDateString()}
+          cell={(day, row) => {
+            const s = slotStart(day, row)
+            const open = startSet.has(s)
+            const picked = time !== null && s >= time && s < time + lengthMin * MINUTE
+            return {
+              className: picked ? 'selected' : open ? 'free clickable' : s < now ? 'past' : '',
+              title: open ? `${formatDay(new Date(s))}, ${formatTime(new Date(s))}` : undefined,
+              onClick: open ? () => setStart(s) : undefined,
+            }
+          }}
+        />
+      </div>
+
+      <div className="row" style={{ gap: 16, alignItems: 'flex-end' }}>
+        <div style={{ flex: 1 }}>
+          <label className="label" htmlFor="sd-loc">
+            Location
+          </label>
           <input
             id="sd-loc"
             className="field"
+            style={{ height: 40 }}
             maxLength={200}
+            placeholder="e.g. Snell Library"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-            style={{ width: 300 }}
           />
         </div>
-      </GroupBox>
+        <div style={{ width: 240, paddingBottom: 10 }} className={time === null ? 'muted' : ''}>
+          {time === null
+            ? 'No time chosen'
+            : `${formatDay(new Date(time))}, ${formatTime(new Date(time))}`}
+        </div>
+      </div>
 
       {(error || avail.error) && <div className="error-text">{error ?? avail.error}</div>}
 
-      <div className="row">
-        <Button primary onClick={submit} disabled={saving || time === null || !location.trim()}>
-          OK
-        </Button>
+      <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
+        <Button primary onClick={submit} disabled={saving || time === null || !location.trim()}>
+          {rescheduling ? 'Reschedule' : 'Request interview'}
+        </Button>
       </div>
     </Dialog>
   )

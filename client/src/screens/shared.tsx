@@ -1,117 +1,172 @@
-import { useState, type ReactNode } from 'react'
-import { useNow, useStatus } from '../app/hooks'
+import { useState, type HTMLAttributes, type ReactNode } from 'react'
+import { useStatus } from '../app/hooks'
 import { api } from '../lib/api'
-import type { Booking, MemberRole, Profile } from '../lib/types'
-import { formatCountdown, formatDay, formatSpan } from '../lib/time'
-import { Button, Dialog, GroupBox } from '../ui/controls'
+import type { Profile } from '../lib/types'
+import { Button, Dialog } from '../ui/controls'
+import { PersonIcon } from '../ui/icons'
 import { roleLabel } from './util'
 
 // ---------------------------------------------------------------------------
-// Header strip
+// Top bar
 // ---------------------------------------------------------------------------
 
-export function Header({
+export function TopBar({
   me,
   unread,
-  children,
   onProfile,
   onSignOut,
 }: {
   me: Profile
   unread: number | null
-  children?: ReactNode
   onProfile: () => void
   onSignOut: () => void
 }) {
   return (
-    <header className="toolbar">
-      <span className="brand">KTP Brother Booker</span>
-      <span className="sep" />
-      <span>{me.full_name}</span>
-      {me.is_admin && <span className="caps">Admin</span>}
-      <span className="sep" />
-      {children}
-      {unread !== null && (
-        <>
-          <span>{unread ? `${unread} new message${unread === 1 ? '' : 's'}` : 'No new messages'}</span>
-          <span className="sep" />
-        </>
-      )}
+    <header className="topbar">
+      <span className="brand">Brother Booker</span>
       <span className="spacer" />
-      <Button onClick={onProfile}>Profile...</Button>
-      <Button onClick={onSignOut}>Sign out</Button>
+      {!!unread && <span className="tag">{unread} new message{unread === 1 ? '' : 's'}</span>}
+      <span className="who">
+        {me.full_name}
+        {me.is_admin ? ' · Admin' : ''}
+      </span>
+      <Button ghost size="small" onClick={onProfile}>
+        Profile
+      </Button>
+      <Button ghost size="small" onClick={onSignOut}>
+        Sign out
+      </Button>
     </header>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Next interview: the hero LCD readout
+// Person card: icon + name, then a muted "where ... when" line
 // ---------------------------------------------------------------------------
 
-export function NextInterview({
-  booking,
-  viewer,
+export function PersonCard({
+  name,
+  left,
+  right,
+  tag,
+  done,
+  onClick,
   children,
 }: {
-  booking: Booking | null
-  viewer: MemberRole
-  children: ReactNode
+  name: string
+  left?: ReactNode
+  right?: ReactNode
+  tag?: string
+  done?: boolean
+  onClick?: () => void
+  children?: ReactNode
 }) {
-  const now = useNow(1000)
-  const slot = booking?.slot
-  const start = slot ? new Date(slot.start).getTime() : 0
-  const end = slot ? new Date(slot.end).getTime() : 0
-  const live = slot && start <= now && now < end
-  const other = booking ? (viewer === 'pledge' ? booking.brother : booking.pledge) : null
-
-  return (
-    <GroupBox caption="Next interview" style={{ width: 440, flex: 'none' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className={`well lcd ${slot ? '' : 'dim'}`} aria-live="off">
-          {!slot ? '--:--:--' : live ? 'NOW' : formatCountdown(start - now)}
-        </div>
-        {slot && booking ? (
-          <div className="kv" style={{ columnGap: 12, rowGap: 2 }}>
-            <span className="caps">{booking.status}</span>
-            <span>
-              {formatDay(slot.start)}, {formatSpan(slot)}
-            </span>
-            <span className="k">With</span>
-            <span>{other?.full_name ?? 'Unknown'}</span>
-            <span className="k">At</span>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 340 }}>
-              {booking.location}
-            </span>
-          </div>
-        ) : (
-          <div className="kv" style={{ rowGap: 2 }}>
-            <span className="caps">None scheduled</span>
-            <span />
-            <span>&nbsp;</span>
-            <span />
-            <span>&nbsp;</span>
-          </div>
+  const body = (
+    <>
+      <div className="name">
+        <PersonIcon />
+        <span>{name}</span>
+        {tag && (
+          <>
+            <span className="spacer" />
+            <span className="tag">{tag}</span>
+          </>
         )}
-        <div className="row" style={{ marginTop: 4 }}>
-          {children}
-        </div>
       </div>
-    </GroupBox>
+      {(left || right) && (
+        <div className="meta">
+          <span>{left}</span>
+          <span>{right}</span>
+        </div>
+      )}
+      {children}
+    </>
+  )
+  const cls = `person ${done ? 'done' : ''}`
+  return onClick ? (
+    <button type="button" className={cls} onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Status bar
+// Weekly time grid (days across, times down), as in the Figma availability screens
 // ---------------------------------------------------------------------------
 
-export function StatusBar({ right }: { right: string }) {
-  const status = useStatus()
+export function WeekGrid({
+  days,
+  rows,
+  firstMinute,
+  stepMin,
+  today,
+  cell,
+}: {
+  days: Date[]
+  rows: number
+  /** Minutes after midnight of the first row. */
+  firstMinute: number
+  stepMin: number
+  today?: string
+  cell: (day: number, row: number) => HTMLAttributes<HTMLDivElement>
+}) {
+  const label = (m: number) => {
+    if (m % 60) return ''
+    const h = (m / 60) % 24
+    return h === 0 ? '12 am' : h === 12 ? '12 pm' : h > 12 ? `${h - 12} pm` : `${h} am`
+  }
   return (
-    <footer className="statusbar">
-      <div>{status.busy ? 'Working' : 'Ready'}</div>
-      <div className="grow">{status.message}</div>
-      <div>{right}</div>
-    </footer>
+    <div className="week">
+      <span />
+      {days.map((d) => (
+        <div key={d.toISOString()} className={`day-head ${d.toDateString() === today ? 'today' : ''}`}>
+          <div>{d.toLocaleDateString('en-US', { weekday: 'short' })}</div>
+          <div className="date">{d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })}</div>
+        </div>
+      ))}
+      {Array.from({ length: rows }, (_, row) => {
+        const m = firstMinute + row * stepMin
+        const hourEnd = (m + stepMin) % 60 === 0
+        return [
+          <div key={`t${row}`} className="time">
+            {label(m)}
+          </div>,
+          ...days.map((_, day) => {
+            const { className = '', ...rest } = cell(day, row)
+            const edges = [
+              hourEnd && 'hour-end',
+              day === 0 && 'first-col',
+              day === days.length - 1 && 'last-col',
+              row === 0 && 'first-row',
+            ]
+            return <div key={`${row}-${day}`} className={`slot ${edges.filter(Boolean).join(' ')} ${className}`} {...rest} />
+          }),
+        ]
+      })}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Status line: quiet feedback for the last action
+// ---------------------------------------------------------------------------
+
+export function StatusLine() {
+  const status = useStatus()
+  const [shown, setShown] = useState(status.message)
+  const [hidden, setHidden] = useState(false)
+  // Show each new message; the first (hint) message stays until something else happens.
+  if (status.message !== shown) {
+    setShown(status.message)
+    setHidden(false)
+  }
+  if (hidden || !status.message) return null
+  return (
+    <div className="status-line" role="status" onClick={() => setHidden(true)}>
+      {status.message}
+    </div>
   )
 }
 
@@ -134,9 +189,10 @@ export function ConfirmDialog({
 }) {
   const [busy, setBusy] = useState(false)
   return (
-    <Dialog title={title} onClose={onClose} width={420}>
-      <div>{message}</div>
-      <div className="row">
+    <Dialog title={title} onClose={onClose} width={440}>
+      <p>{message}</p>
+      <div className="dialog-actions">
+        <Button onClick={onClose}>Back</Button>
         <Button
           primary
           autoFocus
@@ -149,7 +205,6 @@ export function ConfirmDialog({
         >
           {ok}
         </Button>
-        <Button onClick={onClose}>Cancel</Button>
       </div>
     </Dialog>
   )
@@ -175,34 +230,34 @@ export function ProfileDialog({
   }
   return (
     <Dialog title="Profile" onClose={onClose} width={480}>
-      <GroupBox caption="Member">
-        <div className="kv">
-          <span className="k">Name</span>
-          <span>{me.full_name}</span>
-          <span className="k">Email</span>
-          <span>{me.email}</span>
-          <span className="k">Class</span>
-          <span>{className ?? '-'}</span>
-          <span className="k">Role</span>
-          <span>{roleLabel(me.role)}</span>
+      <div className="row" style={{ gap: 14 }}>
+        <PersonIcon size={40} />
+        <div>
+          <div style={{ fontSize: 17, fontWeight: 600 }}>{me.full_name}</div>
+          <div className="muted small">
+            {roleLabel(me.role)}
+            {className ? ` · ${className}` : ''} · {me.email}
+          </div>
         </div>
-      </GroupBox>
-      <GroupBox caption="Bio">
+      </div>
+      <div>
+        <label className="label" htmlFor="bio">
+          Bio
+        </label>
         <textarea
+          id="bio"
           className="field"
           rows={4}
           maxLength={2000}
           value={bio}
           onChange={(e) => setBio(e.target.value)}
-          style={{ width: '100%' }}
-          aria-label="Bio"
         />
-      </GroupBox>
-      <div className="row">
-        <Button primary onClick={save} disabled={status.busy}>
-          OK
-        </Button>
+      </div>
+      <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
+        <Button primary onClick={save} disabled={status.busy}>
+          Save
+        </Button>
       </div>
     </Dialog>
   )

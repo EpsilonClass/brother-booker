@@ -2,32 +2,25 @@ import { useMemo, useState } from 'react'
 import { useAsync, useHotkeys, useNow, useStatus } from '../app/hooks'
 import { api } from '../lib/api'
 import type { Booking, PledgeClass, Profile, ProgressItem, ProgressStatus } from '../lib/types'
-import { formatDay, formatShortDay, formatSpan, formatTime } from '../lib/time'
-import { Button, Combo, GroupBox, ProgressBar } from '../ui/controls'
-import { useTooltip } from '../ui/useTooltip'
+import { addDays, formatDay, formatSpan, formatTime, startOfWeek } from '../lib/time'
+import { Button, Dialog } from '../ui/controls'
+import { PersonIcon } from '../ui/icons'
 import { ScheduleDialog, type ScheduleMode } from './ScheduleDialog'
-import { ConfirmDialog, Header, NextInterview, ProfileDialog, StatusBar } from './shared'
-import { initials, pickNext } from './util'
+import { ConfirmDialog, PersonCard, ProfileDialog, StatusLine, TopBar } from './shared'
+import { shortWhen } from './util'
 
 const STATUS_LABEL: Record<ProgressStatus, string> = {
-  not_started: 'Not started',
-  pending: 'Pending',
+  not_started: 'Book now',
+  pending: 'Requested',
   confirmed: 'Confirmed',
   completed: 'Done',
   exempt: 'Exempt',
 }
 
-const STATUS_CELL: Record<ProgressStatus, string> = {
-  not_started: '',
-  pending: 'l2',
-  confirmed: 'l3',
-  completed: 'l4',
-  exempt: 'hatch',
-}
-
 type DialogState =
   | { kind: 'schedule'; mode: ScheduleMode }
   | { kind: 'cancel'; booking: Booking }
+  | { kind: 'brother'; id: string }
   | { kind: 'profile' }
   | null
 
@@ -47,8 +40,7 @@ export function PledgeHome({
   const status = useStatus()
   const progress = useAsync(() => api.progress(me.id), [me.id])
   const bookings = useAsync(() => api.bookings({ status: ['pending', 'confirmed', 'completed'] }), [me.id])
-  const [selected, setSelected] = useState<string | null>(null)
-  const [view, setView] = useState<'grid' | 'list'>('grid')
+  const [view, setView] = useState<'brothers' | 'log'>('brothers')
   const [classFilter, setClassFilter] = useState<number | 'all'>('all')
   const [dialog, setDialog] = useState<DialogState>(null)
   const now = useNow(30_000)
@@ -68,130 +60,136 @@ export function PledgeHome({
         .map((b) => b.slot!),
     [bookings.data],
   )
-  const next = pickNext(bookings.data ?? [], now)
+  const upcoming = (bookings.data ?? [])
+    .filter((b) => (b.status === 'pending' || b.status === 'confirmed') && b.slot && new Date(b.slot.end).getTime() > now)
+    .sort((a, b) => a.slot!.start.localeCompare(b.slot!.start))
   const bookable = items.filter((i) => i.status === 'not_started').map((i) => i.brother)
-  const selectedItem = items.find((i) => i.brother.id === selected) ?? null
+  const shown = items.filter((i) => classFilter === 'all' || i.brother.class_id === classFilter)
+  const brotherItem = dialog?.kind === 'brother' ? items.find((i) => i.brother.id === dialog.id) : undefined
 
   const openBook = (brotherId?: string) =>
     bookable.length && setDialog({ kind: 'schedule', mode: { kind: 'book', brothers: bookable, brotherId } })
   const openReschedule = (b: Booking) =>
     setDialog({ kind: 'schedule', mode: { kind: 'reschedule', booking: b, byBrother: false } })
+  const openBrother = (i: ProgressItem) =>
+    i.status === 'not_started' ? openBook(i.brother.id) : setDialog({ kind: 'brother', id: i.brother.id })
 
-  useHotkeys(
-    {
-      b: () => openBook(selectedItem?.status === 'not_started' ? selectedItem.brother.id : undefined),
-      Escape: () => setSelected(null),
-      F2: () => setDialog({ kind: 'profile' }),
-    },
-    dialog === null,
-  )
+  useHotkeys({ b: () => openBook(), F2: () => setDialog({ kind: 'profile' }) }, dialog === null)
 
-  const counts = countBy(items)
   const total = progress.data?.total ?? 0
   const done = progress.data?.done ?? 0
+  const pending = items.filter((i) => i.status === 'pending').length
   const myClass = classes.find((c) => c.id === me.class_id)?.name
+
+  // Group upcoming interviews by week.
+  const weekStart = startOfWeek(new Date(now)).getTime()
+  const nextWeek = addDays(new Date(weekStart), 7).getTime()
+  const weekAfter = addDays(new Date(weekStart), 14).getTime()
+  const groups = [
+    { title: 'This Week', items: upcoming.filter((b) => new Date(b.slot!.start).getTime() < nextWeek) },
+    {
+      title: 'Next Week',
+      items: upcoming.filter((b) => {
+        const t = new Date(b.slot!.start).getTime()
+        return t >= nextWeek && t < weekAfter
+      }),
+    },
+    { title: 'Later', items: upcoming.filter((b) => new Date(b.slot!.start).getTime() >= weekAfter) },
+  ].filter((g) => g.items.length)
 
   return (
     <>
-      <div className="app-body">
-        <Header
-          me={me}
-          unread={unread}
-          onProfile={() => setDialog({ kind: 'profile' })}
-          onSignOut={onSignOut}
-        >
-          <ProgressBar value={done} max={total} />
-          <span>
-            {done} / {total} interviewed
-          </span>
-          <span className="sep" />
-        </Header>
+      <TopBar me={me} unread={unread} onProfile={() => setDialog({ kind: 'profile' })} onSignOut={onSignOut} />
 
-        <div style={{ display: 'flex', gap: 16, height: 236 }}>
-          <NextInterview booking={next} viewer="pledge">
-            <Button primary onClick={() => openBook()} disabled={!bookable.length}>
-              Book interview...
-            </Button>
-            <Button onClick={() => next && openReschedule(next)} disabled={!next}>
-              Reschedule...
-            </Button>
-            <Button onClick={() => next && setDialog({ kind: 'cancel', booking: next })} disabled={!next}>
-              Cancel
-            </Button>
-          </NextInterview>
+      <main className="page pledge-layout">
+        <section className="stack" style={{ gap: 24 }}>
+          <h1>Dashboard</h1>
 
-          {selectedItem ? (
-            <BrotherPanel
-              item={selectedItem}
-              booking={selectedItem.booking_id ? (bookingById.get(selectedItem.booking_id) ?? null) : null}
-              className={className(selectedItem.brother.class_id)}
-              onBook={() => openBook(selectedItem.brother.id)}
-              onReschedule={openReschedule}
-              onCancel={(b) => setDialog({ kind: 'cancel', booking: b })}
-            />
-          ) : (
-            <OverviewPanel counts={counts} done={done} total={total} bookings={bookings.data ?? []} now={now} />
-          )}
-        </div>
-
-        <GroupBox caption="Brothers" style={{ height: 330 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="row">
-              <div className="seg">
-                <Button on={view === 'grid'} onClick={() => setView('grid')}>
-                  Grid
-                </Button>
-                <Button on={view === 'list'} onClick={() => setView('list')}>
-                  List
-                </Button>
+          <div className="stats">
+            <div className="stat">
+              <div className="label">Completed interviews</div>
+              <div className="value">
+                {done}/{total}
               </div>
-              <span style={{ flex: 1 }} />
-              <label htmlFor="class-filter">Class</label>
-              <Combo
-                id="class-filter"
-                width={180}
-                value={classFilter}
-                onChange={(e) => setClassFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-              >
-                <option value="all">All</option>
-                {classes
-                  .filter((c) => items.some((i) => i.brother.class_id === c.id))
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </Combo>
+              <div className="sub">{total - done} remaining</div>
             </div>
+            <div className="stat">
+              <div className="label">Scheduled interviews</div>
+              <div className="value">{upcoming.length}</div>
+              <div className="sub">{pending ? `${pending} awaiting confirmation` : 'All confirmed'}</div>
+            </div>
+          </div>
 
+          <div className="row">
+            <Button primary onClick={() => setView((v) => (v === 'log' ? 'brothers' : 'log'))}>
+              {view === 'log' ? 'View brothers' : 'View meeting log'}
+            </Button>
+            <span className="spacer" />
+            <select
+              className="field sm"
+              style={{ width: 180 }}
+              aria-label="Class"
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+            >
+              <option value="all">All classes</option>
+              {classes
+                .filter((c) => items.some((i) => i.brother.class_id === c.id))
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div className="panel">
             {progress.error ? (
               <div className="error-text">{progress.error}</div>
-            ) : view === 'grid' ? (
-              <BrotherGrid
-                items={items}
-                classes={classes}
-                classFilter={classFilter}
-                selected={selected}
-                bookingById={bookingById}
-                onSelect={(id) => setSelected((s) => (s === id ? null : id))}
-                done={done}
-                total={total}
-              />
+            ) : view === 'brothers' ? (
+              <div className="brother-grid">
+                {shown.map((i) => (
+                  <PersonCard
+                    key={i.brother.id}
+                    name={i.brother.full_name}
+                    left={STATUS_LABEL[i.status]}
+                    done={i.status === 'completed' || i.status === 'exempt'}
+                    onClick={() => openBrother(i)}
+                  />
+                ))}
+              </div>
             ) : (
-              <BrotherList
-                items={items.filter((i) => classFilter === 'all' || i.brother.class_id === classFilter)}
-                className={className}
-                bookingById={bookingById}
-                selected={selected}
-                onSelect={(id) => setSelected((s) => (s === id ? null : id))}
-                onBook={openBook}
-              />
+              <MeetingLog items={shown} className={className} bookingById={bookingById} onOpen={openBrother} />
             )}
           </div>
-        </GroupBox>
-      </div>
+        </section>
 
-      <StatusBar right={`Pledge, ${myClass ?? ''}`} />
+        <aside className="stack" style={{ gap: 24 }}>
+          <h1>
+            Upcoming <span className="muted" style={{ fontWeight: 500, marginLeft: 8 }}>{upcoming.length}</span>
+          </h1>
+          <div className="panel">
+            {groups.length === 0 && <div className="empty">Nothing scheduled yet.</div>}
+            {groups.map((g) => (
+              <div key={g.title} className="upcoming-group">
+                <h3>{g.title}</h3>
+                {g.items.map((b) => (
+                  <PersonCard
+                    key={b.id}
+                    name={b.brother?.full_name ?? 'Unknown'}
+                    tag={b.status === 'pending' ? 'Pending' : undefined}
+                    left={b.location}
+                    right={shortWhen(b.slot!.start)}
+                    onClick={() => setDialog({ kind: 'brother', id: b.brother_id })}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        </aside>
+      </main>
+
+      <StatusLine />
 
       {dialog?.kind === 'schedule' && (
         <ScheduleDialog
@@ -201,10 +199,7 @@ export function PledgeHome({
               ? myBusy.filter((s) => s !== (dialog.mode as { booking: Booking }).booking.slot)
               : myBusy
           }
-          onDone={(b) => {
-            setSelected(b.brother_id)
-            refresh()
-          }}
+          onDone={refresh}
           onClose={() => setDialog(null)}
         />
       )}
@@ -225,6 +220,17 @@ export function PledgeHome({
           onClose={() => setDialog(null)}
         />
       )}
+      {brotherItem && (
+        <BrotherDialog
+          item={brotherItem}
+          booking={brotherItem.booking_id ? (bookingById.get(brotherItem.booking_id) ?? null) : null}
+          className={className(brotherItem.brother.class_id)}
+          onBook={() => openBook(brotherItem.brother.id)}
+          onReschedule={openReschedule}
+          onCancel={(b) => setDialog({ kind: 'cancel', booking: b })}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === 'profile' && (
         <ProfileDialog me={me} className={myClass} onSaved={onProfileChange} onClose={() => setDialog(null)} />
       )}
@@ -232,90 +238,18 @@ export function PledgeHome({
   )
 }
 
-function countBy(items: ProgressItem[]) {
-  const c: Record<ProgressStatus, number> = { not_started: 0, pending: 0, confirmed: 0, completed: 0, exempt: 0 }
-  for (const i of items) c[i.status]++
-  return c
-}
-
 // ---------------------------------------------------------------------------
-// Right panel: overview (nothing selected)
+// One brother: status, interview details, bio
 // ---------------------------------------------------------------------------
 
-function OverviewPanel({
-  counts,
-  done,
-  total,
-  bookings,
-  now,
-}: {
-  counts: Record<ProgressStatus, number>
-  done: number
-  total: number
-  bookings: Booking[]
-  now: number
-}) {
-  const upcoming = bookings
-    .filter((b) => (b.status === 'pending' || b.status === 'confirmed') && b.slot && new Date(b.slot.end).getTime() > now)
-    .sort((a, b) => a.slot!.start.localeCompare(b.slot!.start))
-    .slice(0, 6)
-
-  return (
-    <GroupBox caption="Overview" style={{ flex: 1 }}>
-      <div style={{ display: 'flex', gap: 40 }}>
-        <div className="kv">
-          <span className="head">Interviews</span>
-          <span className="k">Done</span>
-          <span>
-            {done} / {total}
-          </span>
-          <span className="k">Confirmed</span>
-          <span>{counts.confirmed}</span>
-          <span className="k">Pending</span>
-          <span>{counts.pending}</span>
-          <span className="k">Not started</span>
-          <span>{counts.not_started}</span>
-          <span className="k">Exempt</span>
-          <span>{counts.exempt}</span>
-        </div>
-        <div className="kv" style={{ gridTemplateColumns: 'max-content max-content max-content', columnGap: 16 }}>
-          <span className="head">Upcoming</span>
-          {upcoming.length === 0 && <span className="k">None</span>}
-          {upcoming.map((b) => (
-            <Row3
-              key={b.id}
-              a={`${formatShortDay(b.slot!.start)} ${formatTime(b.slot!.start)}`}
-              b={b.brother?.full_name ?? ''}
-              c={b.status === 'pending' ? 'PENDING' : ''}
-            />
-          ))}
-        </div>
-      </div>
-    </GroupBox>
-  )
-}
-
-function Row3({ a, b, c }: { a: string; b: string; c: string }) {
-  return (
-    <>
-      <span className="k">{a}</span>
-      <span>{b}</span>
-      <span className="muted">{c}</span>
-    </>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Right panel: one brother
-// ---------------------------------------------------------------------------
-
-function BrotherPanel({
+function BrotherDialog({
   item,
   booking,
   className,
   onBook,
   onReschedule,
   onCancel,
+  onClose,
 }: {
   item: ProgressItem
   booking: Booking | null
@@ -323,169 +257,89 @@ function BrotherPanel({
   onBook: () => void
   onReschedule: (b: Booking) => void
   onCancel: (b: Booking) => void
+  onClose: () => void
 }) {
   const profile = useAsync(() => api.profile(item.brother.id), [item.brother.id])
   const open = booking && (booking.status === 'pending' || booking.status === 'confirmed')
   const bio = profile.data?.bio?.trim()
 
   return (
-    <GroupBox caption="Brother" style={{ flex: 1 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span>
-            {item.brother.full_name}
-            <span className="muted">
-              {'  '}
-              {className}
+    <Dialog title={item.brother.full_name} onClose={onClose} width={480}>
+      <div className="row" style={{ gap: 14 }}>
+        <PersonIcon size={40} />
+        <div>
+          <div className="muted">{className}</div>
+          <span className="tag">{item.status === 'not_started' ? 'Not started' : STATUS_LABEL[item.status]}</span>
+        </div>
+      </div>
+      <div className="kv">
+        {booking?.slot && item.status !== 'exempt' && (
+          <>
+            <span className="k">{item.status === 'completed' ? 'Met' : 'When'}</span>
+            <span>
+              {formatDay(booking.slot.start)}, {formatSpan(booking.slot)}
             </span>
-          </span>
-          {item.status === 'not_started' && (
-            <Button primary onClick={onBook}>
-              Book interview...
+            <span className="k">Where</span>
+            <span>{booking.location}</span>
+          </>
+        )}
+        {item.exemption_reason && (
+          <>
+            <span className="k">Reason</span>
+            <span>{item.exemption_reason}</span>
+          </>
+        )}
+        {bio && (
+          <>
+            <span className="k">Bio</span>
+            <span>{bio}</span>
+          </>
+        )}
+      </div>
+      <div className="dialog-actions">
+        <Button onClick={onClose}>Close</Button>
+        {item.status === 'not_started' && (
+          <Button primary onClick={onBook}>
+            Book interview
+          </Button>
+        )}
+        {open && (
+          <>
+            <Button onClick={() => onCancel(booking)}>Cancel interview</Button>
+            <Button primary onClick={() => onReschedule(booking)}>
+              Reschedule
             </Button>
-          )}
-          {open && (
-            <span className="row">
-              <Button onClick={() => onReschedule(booking)}>Reschedule...</Button>
-              <Button onClick={() => onCancel(booking)}>Cancel</Button>
-            </span>
-          )}
-        </div>
-        <div className="kv">
-          <span className="k">Status</span>
-          <span className="caps">{STATUS_LABEL[item.status]}</span>
-          {booking?.slot && item.status !== 'exempt' && (
-            <>
-              <span className="k">{item.status === 'completed' ? 'Met' : 'When'}</span>
-              <span>
-                {formatDay(booking.slot.start)}, {formatSpan(booking.slot)}
-              </span>
-              <span className="k">Where</span>
-              <span>{booking.location}</span>
-            </>
-          )}
-          {item.exemption_reason && (
-            <>
-              <span className="k">Reason</span>
-              <span>{item.exemption_reason}</span>
-            </>
-          )}
-          {bio && (
-            <>
-              <span className="k">Bio</span>
-              <span style={{ whiteSpace: 'normal', maxWidth: 440 }}>{bio}</span>
-            </>
-          )}
-        </div>
+          </>
+        )}
       </div>
-    </GroupBox>
+    </Dialog>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Bottom panel: grid of brothers by class, shaded by status
+// Meeting log: every brother as a table row
 // ---------------------------------------------------------------------------
 
-function BrotherGrid({
-  items,
-  classes,
-  classFilter,
-  selected,
-  bookingById,
-  onSelect,
-  done,
-  total,
-}: {
-  items: ProgressItem[]
-  classes: PledgeClass[]
-  classFilter: number | 'all'
-  selected: string | null
-  bookingById: Map<string, Booking>
-  onSelect: (id: string) => void
-  done: number
-  total: number
-}) {
-  const tip = useTooltip()
-  const rows = classes
-    .filter((c) => classFilter === 'all' || c.id === classFilter)
-    .map((c) => ({ cls: c, items: items.filter((i) => i.brother.class_id === c.id) }))
-    .filter((r) => r.items.length)
-
-  const describe = (i: ProgressItem) => {
-    const b = i.booking_id ? bookingById.get(i.booking_id) : undefined
-    const when = b?.slot && i.status !== 'exempt' ? ` ${formatShortDay(b.slot.start)}, ${formatTime(b.slot.start)}` : ''
-    return `${i.brother.full_name}\n${STATUS_LABEL[i.status]}${when}`
-  }
-
-  return (
-    <div className="well" style={{ height: 250, padding: '12px 14px', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {rows.map(({ cls, items }) => (
-          <div key={cls.id} style={{ display: 'flex', gap: 4 }}>
-            <span className="well-label" style={{ width: 76, flex: 'none', lineHeight: '26px' }}>
-              {cls.name}
-            </span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {items.map((i) => (
-                <div
-                  key={i.brother.id}
-                  role="button"
-                  aria-label={describe(i)}
-                  tabIndex={0}
-                  className={`cell clickable ${STATUS_CELL[i.status]} ${selected === i.brother.id ? 'selected' : ''}`}
-                  onClick={() => onSelect(i.brother.id)}
-                  onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onSelect(i.brother.id)}
-                  {...tip.bind(describe(i))}
-                >
-                  {initials(i.brother.full_name)}
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="row" style={{ justifyContent: 'space-between', paddingTop: 8 }}>
-        <span>
-          <span className="well-label">Done</span> {done} / {total}
-          <span className="well-label">{'    '}Remaining</span> {total - done}
-        </span>
-        <span className="legend">
-          Not started <span className="cell" /> <span className="gap" />
-          Pending <span className="cell l2" /> <span className="gap" />
-          Confirmed <span className="cell l3" /> <span className="gap" />
-          Done <span className="cell l4" /> <span className="gap" />
-          Exempt <span className="cell hatch" />
-        </span>
-      </div>
-      {tip.node}
-    </div>
-  )
-}
-
-function BrotherList({
+function MeetingLog({
   items,
   className,
   bookingById,
-  selected,
-  onSelect,
-  onBook,
+  onOpen,
 }: {
   items: ProgressItem[]
   className: (id: number) => string
   bookingById: Map<string, Booking>
-  selected: string | null
-  onSelect: (id: string) => void
-  onBook: (id: string) => void
+  onOpen: (i: ProgressItem) => void
 }) {
   return (
-    <div className="list" style={{ height: 250 }}>
-      <table>
+    <div style={{ maxHeight: 520, overflowY: 'auto' }}>
+      <table className="table">
         <colgroup>
-          <col style={{ width: 240 }} />
-          <col style={{ width: 120 }} />
-          <col style={{ width: 140 }} />
+          <col style={{ width: '32%' }} />
+          <col style={{ width: '16%' }} />
+          <col style={{ width: '16%' }} />
           <col />
-          <col style={{ width: 110 }} />
+          <col style={{ width: 90 }} />
         </colgroup>
         <thead>
           <tr>
@@ -500,27 +354,15 @@ function BrotherList({
           {items.map((i) => {
             const b = i.booking_id ? bookingById.get(i.booking_id) : undefined
             return (
-              <tr
-                key={i.brother.id}
-                className={selected === i.brother.id ? 'sel' : ''}
-                onClick={() => onSelect(i.brother.id)}
-              >
+              <tr key={i.brother.id}>
                 <td>{i.brother.full_name}</td>
-                <td>{className(i.brother.class_id)}</td>
-                <td>{STATUS_LABEL[i.status]}</td>
-                <td>{b?.slot && i.status !== 'exempt' ? `${formatDay(b.slot.start)}, ${formatTime(b.slot.start)}` : ''}</td>
+                <td className="muted">{className(i.brother.class_id)}</td>
+                <td>{i.status === 'not_started' ? 'Not started' : STATUS_LABEL[i.status]}</td>
+                <td className="muted">{b?.slot && i.status !== 'exempt' ? shortWhen(b.slot.start) : ''}</td>
                 <td className="actions">
-                  {i.status === 'not_started' && (
-                    <Button
-                      size="small"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onBook(i.brother.id)
-                      }}
-                    >
-                      Book...
-                    </Button>
-                  )}
+                  <Button size="small" ghost onClick={() => onOpen(i)}>
+                    {i.status === 'not_started' ? 'Book' : 'View'}
+                  </Button>
                 </td>
               </tr>
             )

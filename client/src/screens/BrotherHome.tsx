@@ -3,7 +3,6 @@ import { useAsync, useHotkeys, useNow, useStatus } from '../app/hooks'
 import { api } from '../lib/api'
 import type { AvailabilityBlock, Booking, PledgeClass, Profile, TimeRange } from '../lib/types'
 import {
-  DAY,
   HOUR,
   MINUTE,
   addDays,
@@ -15,13 +14,12 @@ import {
   overlaps,
   startOfWeek,
 } from '../lib/time'
-import { Button, GroupBox } from '../ui/controls'
+import { Button } from '../ui/controls'
+import { CheckIcon, ChevronIcon, XIcon } from '../ui/icons'
 import { useTooltip } from '../ui/useTooltip'
 import { ScheduleDialog } from './ScheduleDialog'
-import { ConfirmDialog, Header, NextInterview, ProfileDialog, StatusBar } from './shared'
-import { pickNext } from './util'
-
-type Tab = 'requests' | 'upcoming' | 'history'
+import { ConfirmDialog, PersonCard, ProfileDialog, StatusLine, TopBar, WeekGrid } from './shared'
+import { shortWhen } from './util'
 
 type DialogState =
   | { kind: 'reschedule'; booking: Booking }
@@ -33,7 +31,6 @@ type DialogState =
 const isOpen = (b: Booking) => b.status === 'pending' || b.status === 'confirmed'
 const startMs = (b: Booking) => (b.slot ? new Date(b.slot.start).getTime() : 0)
 const endMs = (b: Booking) => (b.slot ? new Date(b.slot.end).getTime() : 0)
-const lengthOf = (b: Booking) => (b.slot ? formatDuration(endMs(b) - startMs(b)) : '')
 
 export function BrotherHome({
   me,
@@ -50,19 +47,14 @@ export function BrotherHome({
 }) {
   const status = useStatus()
   const bookings = useAsync(() => api.bookings(), [me.id])
-  const [tab, setTab] = useState<Tab>('requests')
   const [dialog, setDialog] = useState<DialogState>(null)
   const [weekOffset, setWeekOffset] = useState(0)
 
   const now = useNow(30_000)
   const all = useMemo(() => bookings.data ?? [], [bookings.data])
-  const requests = all.filter((b) => b.status === 'pending' && endMs(b) > now)
-  const upcoming = all.filter((b) => b.status === 'confirmed')
-  const history = all
-    .filter((b) => !isOpen(b) || (b.status === 'pending' && endMs(b) <= now))
-    .sort((a, b) => startMs(b) - startMs(a))
-  const done = all.filter((b) => b.status === 'completed').length
-  const next = pickNext(all, now)
+  const requests = all.filter((b) => b.status === 'pending' && endMs(b) > now).sort((a, b) => startMs(a) - startMs(b))
+  const upcoming = all.filter((b) => b.status === 'confirmed').sort((a, b) => startMs(a) - startMs(b))
+  const completed = all.filter((b) => b.status === 'completed').sort((a, b) => startMs(b) - startMs(a))
   const myClass = classes.find((c) => c.id === me.class_id)?.name
 
   const act = async (label: string, done: string, fn: () => Promise<unknown>) => {
@@ -76,78 +68,101 @@ export function BrotherHome({
 
   useHotkeys({ F2: () => setDialog({ kind: 'profile' }) }, dialog === null)
 
-  const rows = tab === 'requests' ? requests : tab === 'upcoming' ? upcoming : history
-
   return (
     <>
-      <div className="app-body">
-        <Header
-          me={me}
-          unread={unread}
-          onProfile={() => setDialog({ kind: 'profile' })}
-          onSignOut={onSignOut}
-        >
-          <span>
-            {requests.length} request{requests.length === 1 ? '' : 's'}
-          </span>
-          <span className="sep" />
-          <span>{done} done</span>
-          <span className="sep" />
-        </Header>
+      <TopBar me={me} unread={unread} onProfile={() => setDialog({ kind: 'profile' })} onSignOut={onSignOut} />
 
-        <div style={{ display: 'flex', gap: 16, height: 236 }}>
-          <NextInterview booking={next} viewer="brother">
-            {next?.status === 'pending' ? (
-              <>
-                <Button primary onClick={() => confirm(next)}>
-                  Confirm
-                </Button>
-                <Button onClick={() => setDialog({ kind: 'decline', booking: next })}>Decline</Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  primary
-                  disabled={!next || startMs(next) > now}
-                  onClick={() => next && complete(next)}
-                >
-                  Mark done
-                </Button>
-                <Button disabled={!next} onClick={() => next && setDialog({ kind: 'reschedule', booking: next })}>
-                  Reschedule...
-                </Button>
-                <Button disabled={!next} onClick={() => next && setDialog({ kind: 'cancel', booking: next })}>
-                  Cancel
-                </Button>
-              </>
-            )}
-          </NextInterview>
-
-          <GroupBox caption="Interviews" style={{ flex: 1 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="seg">
-                <Button on={tab === 'requests'} onClick={() => setTab('requests')}>
-                  Requests {requests.length ? `(${requests.length})` : ''}
-                </Button>
-                <Button on={tab === 'upcoming'} onClick={() => setTab('upcoming')}>
-                  Upcoming
-                </Button>
-                <Button on={tab === 'history'} onClick={() => setTab('history')}>
-                  History
-                </Button>
-              </div>
-              <InterviewList
-                rows={rows}
-                tab={tab}
-                now={now}
-                onConfirm={confirm}
-                onDecline={(b) => setDialog({ kind: 'decline', booking: b })}
-                onComplete={complete}
-                onReschedule={(b) => setDialog({ kind: 'reschedule', booking: b })}
-                onCancel={(b) => setDialog({ kind: 'cancel', booking: b })}
-              />
+      <main className="page">
+        <div className="columns">
+          <section className="column">
+            <div className="column-head">
+              <h2>Upcoming</h2>
             </div>
-          </GroupBox>
+            <div className="panel">
+              {upcoming.length === 0 && <div className="empty">No interviews scheduled</div>}
+              {upcoming.map((b) => (
+                <PersonCard
+                  key={b.id}
+                  name={b.pledge?.full_name ?? 'Unknown'}
+                  left={b.location}
+                  right={b.slot && shortWhen(b.slot.start)}
+                >
+                  <div className="actions">
+                    {startMs(b) <= now ? (
+                      <Button size="small" primary onClick={() => complete(b)}>
+                        Mark done
+                      </Button>
+                    ) : (
+                      <>
+                        <Button size="small" ghost onClick={() => setDialog({ kind: 'reschedule', booking: b })}>
+                          Reschedule
+                        </Button>
+                        <Button size="small" ghost onClick={() => setDialog({ kind: 'cancel', booking: b })}>
+                          Cancel
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </PersonCard>
+              ))}
+            </div>
+          </section>
+
+          <section className="column">
+            <div className="column-head">
+              <h2>Completed</h2>
+            </div>
+            <div className="panel">
+              {completed.length === 0 && <div className="empty">No completed interviews yet</div>}
+              {completed.map((b) => (
+                <PersonCard
+                  key={b.id}
+                  done
+                  name={b.pledge?.full_name ?? 'Unknown'}
+                  left={b.location}
+                  right={b.slot && shortWhen(b.slot.start)}
+                />
+              ))}
+            </div>
+          </section>
+
+          <section className="column">
+            <div className="column-head">
+              <h2>Pending Requests</h2>
+              {requests.length > 0 && <span className="badge">{requests.length}</span>}
+            </div>
+            <div className="panel">
+              {requests.length === 0 && <div className="empty">No new requests</div>}
+              {requests.map((b) => (
+                <PersonCard
+                  key={b.id}
+                  name={b.pledge?.full_name ?? 'Unknown'}
+                  left={b.location}
+                  right={b.slot && shortWhen(b.slot.start)}
+                >
+                  <div className="actions">
+                    <Button
+                      primary
+                      size="icon"
+                      title="Accept"
+                      aria-label={`Accept ${b.pledge?.full_name}`}
+                      onClick={() => confirm(b)}
+                    >
+                      <CheckIcon />
+                    </Button>
+                    <Button
+                      size="icon"
+                      title="Decline"
+                      aria-label={`Decline ${b.pledge?.full_name}`}
+                      onClick={() => setDialog({ kind: 'decline', booking: b })}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                </PersonCard>
+              ))}
+            </div>
+          </section>
         </div>
 
         <AvailabilityPanel
@@ -157,9 +172,9 @@ export function BrotherHome({
           reloadKey={bookings.data}
           now={now}
         />
-      </div>
+      </main>
 
-      <StatusBar right={`Brother, ${myClass ?? ''}`} />
+      <StatusLine />
 
       {dialog?.kind === 'reschedule' && (
         <ScheduleDialog
@@ -196,98 +211,12 @@ export function BrotherHome({
 }
 
 // ---------------------------------------------------------------------------
-// Right panel list
-// ---------------------------------------------------------------------------
-
-function InterviewList({
-  rows,
-  tab,
-  now,
-  onConfirm,
-  onDecline,
-  onComplete,
-  onReschedule,
-  onCancel,
-}: {
-  rows: Booking[]
-  tab: Tab
-  now: number
-  onConfirm: (b: Booking) => void
-  onDecline: (b: Booking) => void
-  onComplete: (b: Booking) => void
-  onReschedule: (b: Booking) => void
-  onCancel: (b: Booking) => void
-}) {
-  const tip = useTooltip()
-  return (
-    <div className="list" style={{ height: 160 }}>
-      <table>
-        <colgroup>
-          <col style={{ width: 172 }} />
-          <col />
-          <col style={{ width: 64 }} />
-          <col style={{ width: tab === 'history' ? 110 : 196 }} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th>When</th>
-            <th>Pledge</th>
-            <th>Time</th>
-            <th>{tab === 'history' ? 'Status' : ''}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((b) => (
-            <tr key={b.id} {...tip.bind(b.slot ? `${formatDay(b.slot.start)}, ${formatSpan(b.slot)}\n${b.location}` : b.location)}>
-              <td>{b.slot ? `${formatShortDay(b.slot.start)}, ${formatTime(b.slot.start)}` : ''}</td>
-              <td>{b.pledge?.full_name}</td>
-              <td>{lengthOf(b)}</td>
-              <td className="actions">
-                {tab === 'requests' && (
-                  <>
-                    <Button size="small" onClick={() => onConfirm(b)}>
-                      Confirm
-                    </Button>
-                    <Button size="small" onClick={() => onDecline(b)}>
-                      Decline
-                    </Button>
-                  </>
-                )}
-                {tab === 'upcoming' &&
-                  (startMs(b) <= now ? (
-                    <Button size="small" onClick={() => onComplete(b)}>
-                      Mark done
-                    </Button>
-                  ) : (
-                    <>
-                      <Button size="small" onClick={() => onReschedule(b)}>
-                        Move...
-                      </Button>
-                      <Button size="small" onClick={() => onCancel(b)}>
-                        Cancel
-                      </Button>
-                    </>
-                  ))}
-                {tab === 'history' && <span className="caps" style={{ textAlign: 'left', display: 'block' }}>{b.status}</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {tip.node}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Bottom panel: weekly availability, drag across a row to add or remove free time
+// Weekly availability: drag down a day to add or remove free time
 // ---------------------------------------------------------------------------
 
 const FIRST_HOUR = 8
-const COLS = (24 - FIRST_HOUR) * 2
+const ROWS = (24 - FIRST_HOUR) * 2
 const SLOT = 30 * MINUTE
-const CELL = 25
-const GAP = 4
 
 interface Paint {
   day: number
@@ -321,8 +250,8 @@ function AvailabilityPanel({
   const blocks = useMemo(() => avail.data ?? [], [avail.data])
   const [paint, setPaint] = useState<Paint | null>(null)
 
-  const slotAt = (day: number, col: number): TimeRange => {
-    const s = addDays(weekStart, day).getTime() + FIRST_HOUR * HOUR + col * SLOT
+  const slotAt = (day: number, row: number): TimeRange => {
+    const s = addDays(weekStart, day).getTime() + FIRST_HOUR * HOUR + row * SLOT
     return { start: new Date(s).toISOString(), end: new Date(s + SLOT).toISOString() }
   }
   const blockAt = (r: TimeRange) => blocks.find((b) => b.period.start <= r.start && b.period.end >= r.end)
@@ -357,8 +286,8 @@ function AvailabilityPanel({
     return () => window.removeEventListener('mouseup', up)
   })
 
-  const inPaint = (day: number, col: number) =>
-    paint && paint.day === day && col >= Math.min(paint.from, paint.to) && col <= Math.max(paint.from, paint.to)
+  const inPaint = (day: number, row: number) =>
+    paint && paint.day === day && row >= Math.min(paint.from, paint.to) && row <= Math.max(paint.from, paint.to)
 
   // Totals for the visible week.
   const weekRange = { start: weekStart.toISOString(), end: weekEnd.toISOString() }
@@ -372,113 +301,107 @@ function AvailabilityPanel({
     .filter((b) => (isOpen(b) || b.status === 'completed') && b.slot && overlaps(b.slot, weekRange))
     .reduce((t, b) => t + clip(b.slot!), 0)
 
-  const today = new Date(now).toDateString()
   const label =
-    weekOffset === 0
-      ? 'This week'
-      : `${formatShortDay(weekStart)} - ${formatShortDay(addDays(weekStart, 6))}`
+    weekOffset === 0 ? 'This week' : `${formatShortDay(weekStart)} - ${formatShortDay(addDays(weekStart, 6))}`
+  const days = Array.from({ length: 7 }, (_, d) => addDays(weekStart, d))
 
   return (
-    <GroupBox caption="Availability" style={{ height: 330 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="row">
-          <Button size="square" disabled={weekOffset <= 0} onClick={() => setWeekOffset((n) => n - 1)} aria-label="Previous week">
-            &lt;
+    <section className="stack" style={{ gap: 20 }}>
+      <div>
+        <h2>My Availability</h2>
+        <p className="muted" style={{ marginTop: 6 }}>
+          Click or drag down a day to mark when you're free. Drag over free time to remove it.
+        </p>
+      </div>
+
+      <div className="panel" style={{ padding: '24px 28px', maxWidth: 900 }} onMouseLeave={tip.hide}>
+        <div className="row" style={{ marginBottom: 20 }}>
+          <Button
+            ghost
+            size="small"
+            disabled={weekOffset <= 0}
+            onClick={() => setWeekOffset((n) => n - 1)}
+            aria-label="Previous week"
+          >
+            <ChevronIcon dir="left" />
           </Button>
-          <span style={{ width: 150, textAlign: 'center' }}>{label}</span>
-          <Button size="square" disabled={weekOffset >= 5} onClick={() => setWeekOffset((n) => n + 1)} aria-label="Next week">
-            &gt;
+          <span style={{ minWidth: 130, textAlign: 'center', fontWeight: 500 }}>{label}</span>
+          <Button
+            ghost
+            size="small"
+            disabled={weekOffset >= 5}
+            onClick={() => setWeekOffset((n) => n + 1)}
+            aria-label="Next week"
+          >
+            <ChevronIcon dir="right" />
           </Button>
-          <span style={{ flex: 1 }} />
-          <Button disabled={weekOffset === 0} onClick={() => setWeekOffset(() => 0)}>
-            Today
-          </Button>
+          {weekOffset !== 0 && (
+            <Button ghost size="small" onClick={() => setWeekOffset(() => 0)}>
+              Today
+            </Button>
+          )}
+          <span className="spacer" />
+          <span className="muted small">
+            Free {formatDuration(freeMs)} · Booked {formatDuration(bookedMs)}
+          </span>
         </div>
 
-        <div
-          className="well"
-          style={{ height: 250, padding: '10px 14px 10px', display: 'flex', flexDirection: 'column', userSelect: 'none' }}
-          onMouseLeave={tip.hide}
-        >
-          <div style={{ position: 'relative', height: 18, marginLeft: 80 }}>
-            {Array.from({ length: COLS / 4 }, (_, i) => {
-              const h = FIRST_HOUR + i * 2
-              const text = h === 12 ? '12p' : h > 12 ? `${h - 12}p` : `${h}a`
-              return (
-                <span key={h} className="well-label small" style={{ position: 'absolute', left: i * 4 * (CELL + GAP) }}>
-                  {text}
-                </span>
-              )
-            })}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: GAP }}>
-            {Array.from({ length: 7 }, (_, day) => {
-              const date = addDays(weekStart, day)
-              const isToday = date.toDateString() === today
-              const past = date.getTime() + DAY <= now
-              return (
-                <div key={day} style={{ display: 'flex', gap: GAP, alignItems: 'center' }}>
-                  <span
-                    className={isToday ? '' : past ? 'well-dim' : 'well-label'}
-                    style={{ width: 80 - GAP, flex: 'none' }}
-                  >
-                    {date.toLocaleDateString('en-US', { weekday: 'short' })} {date.getDate()}
-                  </span>
-                  {Array.from({ length: COLS }, (_, col) => {
-                    const r = slotAt(day, col)
-                    const isPast = new Date(r.end).getTime() <= now
-                    const booking = bookingAt(r)
-                    const free = !!blockAt(r)
-                    const painting = inPaint(day, col)
-                    const level = painting
-                      ? paint!.mode === 'add'
-                        ? 'l2'
-                        : ''
-                      : booking
-                        ? booking.status === 'confirmed'
-                          ? 'l4'
-                          : 'l3'
-                        : free
-                          ? 'l2'
-                          : ''
-                    const text = booking
-                      ? `${formatTime(r.start)}  ${booking.status === 'confirmed' ? 'Interview' : 'Request'}: ${booking.pledge?.full_name}`
-                      : `${formatTime(r.start)}  ${free ? 'Free' : 'Not free'}`
-                    return (
-                      <div
-                        key={col}
-                        className={`cell ${level} ${isPast ? 'past' : 'clickable'}`}
-                        style={{ width: CELL, height: 22 }}
-                        onMouseDown={(e) => {
-                          if (isPast || e.button !== 0) return
-                          e.preventDefault()
-                          setPaint({ day, from: col, to: col, mode: free ? 'remove' : 'add' })
-                        }}
-                        onMouseEnter={() => paint && paint.day === day && !isPast && setPaint({ ...paint, to: col })}
-                        {...tip.bind(`${formatDay(r.start)}\n${text}`)}
-                      />
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </div>
-          <div className="row" style={{ justifyContent: 'space-between', marginTop: 'auto' }}>
-            <span>
-              <span className="well-label">Free</span> {formatDuration(freeMs)}
-              <span className="well-label">{'    '}Booked</span> {formatDuration(bookedMs)}
-            </span>
-            <span className="legend">
-              Not free <span className="cell" /> <span className="gap" />
-              Free <span className="cell l2" /> <span className="gap" />
-              Requested <span className="cell l3" /> <span className="gap" />
-              Interview <span className="cell l4" />
-            </span>
-          </div>
-          {tip.node}
+        <WeekGrid
+          days={days}
+          rows={ROWS}
+          firstMinute={FIRST_HOUR * 60}
+          stepMin={30}
+          today={new Date(now).toDateString()}
+          cell={(day, row) => {
+            const r = slotAt(day, row)
+            const isPast = new Date(r.end).getTime() <= now
+            const booking = bookingAt(r)
+            const free = !!blockAt(r)
+            const painting = inPaint(day, row)
+            const state = painting
+              ? paint!.mode === 'add'
+                ? 'free'
+                : ''
+              : booking
+                ? booking.status === 'confirmed'
+                  ? 'booked'
+                  : 'requested'
+                : free
+                  ? 'free'
+                  : ''
+            const text = booking
+              ? `${formatTime(r.start)}  ${booking.status === 'confirmed' ? 'Interview' : 'Request'}: ${booking.pledge?.full_name}`
+              : `${formatTime(r.start)}  ${free ? 'Free' : 'Not free'}`
+            return {
+              className: `${state} ${isPast ? 'past' : 'clickable'}`,
+              onMouseDown: (e) => {
+                if (isPast || e.button !== 0) return
+                e.preventDefault()
+                setPaint({ day, from: row, to: row, mode: free ? 'remove' : 'add' })
+              },
+              onMouseEnter: () => paint && paint.day === day && !isPast && setPaint({ ...paint, to: row }),
+              ...tip.bind(`${formatDay(r.start)}\n${text}`),
+            }
+          }}
+        />
+
+        <div className="legend" style={{ marginTop: 20 }}>
+          <span>
+            <i style={{ background: 'var(--navy-100)' }} />
+            Free
+          </span>
+          <span>
+            <i style={{ background: 'var(--navy-300)' }} />
+            Requested
+          </span>
+          <span>
+            <i style={{ background: 'var(--navy)' }} />
+            Interview
+          </span>
         </div>
+        {tip.node}
       </div>
-    </GroupBox>
+    </section>
   )
 }
 

@@ -56,10 +56,7 @@ export default function App() {
   if (state.kind === 'loading') {
     return (
       <div className="app">
-        <div className="statusbar">
-          <div>Loading</div>
-          <div className="grow" />
-        </div>
+        <div className="auth muted">Loading...</div>
       </div>
     )
   }

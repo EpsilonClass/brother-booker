@@ -18,7 +18,7 @@ export function Home({
     DEMO
       ? 'Demo mode: sample data, nothing is saved'
       : me.role === 'brother'
-        ? 'Drag across a row to add or remove free time'
+        ? 'Drag down a day to add or remove free time'
         : `Signed in as ${me.email}`,
   )
   const classes = useAsync(() => api.classes(), [])
