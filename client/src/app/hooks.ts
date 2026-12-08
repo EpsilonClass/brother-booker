@@ -129,3 +129,15 @@ export function useHotkeys(keys: Record<string, () => void>, enabled = true) {
     return () => window.removeEventListener('keydown', onKey)
   }, [enabled])
 }
+
+/** True while the viewport matches a media query (e.g. phone width). */
+export function useMedia(query: string) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const on = () => setMatch(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [query])
+  return match
+}

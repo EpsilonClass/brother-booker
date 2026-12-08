@@ -1,15 +1,24 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAsync, useStatus } from '../app/hooks'
 import { api, errorMessage } from '../lib/api'
 import type { Booking, TimeRange, UserAvailability } from '../lib/types'
-import { DAY, MINUTE, addDays, formatDay, formatTime, overlaps, startOfDay, startOfWeek } from '../lib/time'
-import { Button, Dialog } from '../ui/controls'
-import { ChevronIcon } from '../ui/icons'
-import { WeekGrid } from './shared'
+import {
+  DAY,
+  MINUTE,
+  formatClock,
+  formatDay,
+  formatDayNum,
+  formatTime,
+  overlaps,
+  startOfDay,
+  timeZoneLabel,
+} from '../lib/time'
+import { Button } from '../ui/controls'
 
 const STEP = 30 * MINUTE
 const HORIZON = 14 * DAY
 const LENGTHS = [30, 45, 60]
+const LAST_WHERE = 'bb-last-location'
 
 export type ScheduleMode =
   | { kind: 'book'; brothers: { id: string; full_name: string }[]; brotherId?: string }
@@ -53,6 +62,10 @@ function candidates(
   return [...new Set(out)].sort((a, b) => a - b)
 }
 
+/**
+ * Full-page booking sheet (replaces the old dialog): length, a day, a time chip, where.
+ * Used to request an interview (pledge) and to reschedule one (pledge or brother).
+ */
 export function ScheduleDialog({
   mode,
   myBusy,
@@ -66,6 +79,8 @@ export function ScheduleDialog({
   onClose: () => void
 }) {
   const status = useStatus()
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), [])
   const [now] = useState(() => Date.now())
   const rescheduling = mode.kind === 'reschedule' ? mode.booking : null
   const freeform = mode.kind === 'reschedule' && mode.byBrother
@@ -78,45 +93,53 @@ export function ScheduleDialog({
     const m = s ? Math.round((new Date(s.end).getTime() - new Date(s.start).getTime()) / MINUTE) : 30
     return LENGTHS.includes(m) ? m : 30
   })
-  const [location, setLocation] = useState(rescheduling?.location ?? '')
+  // Prefilled so a booking is: pick a day, pick a time, send.
+  const [location, setLocation] = useState(() => rescheduling?.location ?? localStorage.getItem(LAST_WHERE) ?? '')
   const [start, setStart] = useState<number | null>(null)
+  const [dayStart, setDayStart] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const avail = useAsync(async () => {
+  // Esc closes the sheet.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const availRaw = useAsync(async () => {
     if (freeform || !brotherId) return null
-    const a = await api.userAvailability(
-      brotherId,
-      new Date(now).toISOString(),
-      new Date(now + HORIZON).toISOString(),
-    )
+    const a = await api.userAvailability(brotherId, new Date(now).toISOString(), new Date(now + HORIZON).toISOString())
     // The booking being moved frees its own slot.
     const old = rescheduling?.slot
-    return old ? { ...a, busy: a.busy.filter((b) => !(b.start === old.start && b.end === old.end)) } : a
+    return { brotherId, a: old ? { ...a, busy: a.busy.filter((b) => !(b.start === old.start && b.end === old.end)) } : a }
   }, [brotherId])
+  // Ignore a previous brother's times while the new brother's are loading.
+  const avail = { data: availRaw.data?.brotherId === brotherId ? availRaw.data.a : null, error: availRaw.error }
 
   const starts = useMemo(
     () => candidates(avail.data, freeform, lengthMin, myBusy, now),
     [avail.data, freeform, lengthMin, myBusy, now],
   )
-
   const startSet = useMemo(() => new Set(starts), [starts])
   const time = start !== null && startSet.has(start) ? start : null
 
-  // Weeks shown in the grid: the one containing now, and the next one (the 14-day horizon).
-  const [week, setWeek] = useState(0)
-  const weekStart = addDays(startOfWeek(new Date(now)), week * 7)
-  const days = Array.from({ length: 7 }, (_, d) => addDays(weekStart, d))
-  // Rows: whole hours spanning every open start (both weeks, so the grid doesn't jump), 9 AM - 9 PM if none.
-  const minutesOf = (t: number) => (t - startOfDay(new Date(t)).getTime()) / MINUTE
-  const firstHour = starts.length ? Math.floor(Math.min(...starts.map(minutesOf)) / 60) : 9
-  const lastHour = starts.length ? Math.ceil((Math.max(...starts.map(minutesOf)) + 30) / 60) : 21
-  const rows = (lastHour - firstHour) * 2
-  const slotStart = (day: number, row: number) => days[day].getTime() + firstHour * 60 * MINUTE + row * STEP
+  // Days that have at least one open time, and the one shown.
+  const days = useMemo(() => {
+    const first = startOfDay(new Date(now)).getTime()
+    return Array.from({ length: 14 }, (_, d) => {
+      const t = first + d * DAY
+      return { t, count: starts.filter((s) => s >= t && s < t + DAY).length }
+    })
+  }, [starts, now])
+  const day = dayStart !== null && days.some((d) => d.t === dayStart && d.count) ? dayStart : days.find((d) => d.count)?.t
+  const chips = day === undefined ? [] : starts.filter((s) => s >= day && s < day + DAY)
 
   const loading = !freeform && !!brotherId && avail.data === null && !avail.error
   const brotherName =
     mode.kind === 'book' ? mode.brothers.find((b) => b.id === brotherId)?.full_name : rescheduling?.brother?.full_name
+  const other = rescheduling ? (freeform ? rescheduling.pledge : rescheduling.brother) : null
+  const first = ((rescheduling ? other?.full_name : brotherName) ?? 'them').split(' ')[0]
 
   async function submit() {
     if (time === null || !location.trim()) return
@@ -131,11 +154,11 @@ export function ScheduleDialog({
       const b = rescheduling
         ? await api.rescheduleBooking(rescheduling.id, body)
         : await api.createBooking({ ...body, brother_id: brotherId })
-      const who = mode.kind === 'book' ? mode.brothers.find((x) => x.id === brotherId)?.full_name : null
+      localStorage.setItem(LAST_WHERE, body.location)
       status.say(
         rescheduling
-          ? `Rescheduled to ${formatDay(body.start)}, ${formatTime(body.start)}`
-          : `Requested interview with ${who ?? 'brother'}, ${formatDay(body.start)}, ${formatTime(body.start)}`,
+          ? `Moved to ${formatDay(body.start)}, ${formatTime(body.start)}`
+          : `Request sent to ${brotherName ?? 'brother'} for ${formatDay(body.start)}, ${formatTime(body.start)}`,
       )
       onDone(b)
       onClose()
@@ -145,24 +168,47 @@ export function ScheduleDialog({
     }
   }
 
-  const other = rescheduling ? (freeform ? rescheduling.pledge : rescheduling.brother) : null
-  const first = (brotherName ?? 'Brother').split(' ')[0]
-
   return (
-    <Dialog title={rescheduling ? 'Reschedule interview' : 'Book a brother'} onClose={onClose} width={720}>
-      <div className="row" style={{ gap: 16, alignItems: 'flex-end' }}>
-        <div style={{ flex: 1 }}>
-          <label className="label" htmlFor="sd-brother">
-            {freeform ? 'Pledge' : 'Brother'}
-          </label>
-          {mode.kind === 'book' ? (
+    <div className="sheet" role="dialog" aria-modal="true" aria-label={rescheduling ? 'Reschedule interview' : `Book ${first}`}>
+      <div className="sheet-top">
+        <button type="button" className="link" onClick={onClose}>
+          Cancel
+        </button>
+        <span className="small">Times shown in {timeZoneLabel()}</span>
+      </div>
+      <div className="sheet-body">
+        <div>
+          <h1 ref={heading} tabIndex={-1} style={{ outline: 'none' }}>
+            {rescheduling ? `Reschedule with ${first}` : `Book ${first}`}
+          </h1>
+          <p className="lede" style={{ marginTop: 12 }}>
+            {rescheduling
+              ? `${first} gets an email and can confirm or decline the new time.`
+              : `${first} gets an email and can confirm or decline.`}
+          </p>
+        </div>
+
+        <div role="group" aria-label="Length" className="seg" style={{ alignSelf: 'flex-start' }}>
+          {LENGTHS.map((m) => (
+            <button key={m} type="button" aria-pressed={lengthMin === m} onClick={() => setLengthMin(m)}>
+              {m} min
+            </button>
+          ))}
+        </div>
+
+        {mode.kind === 'book' && mode.brothers.length > 1 && (
+          <div style={{ maxWidth: 320 }}>
+            <label className="label" htmlFor="sd-brother">
+              Change brother
+            </label>
             <select
               id="sd-brother"
-              className="field sm"
+              className="field"
               value={brotherId}
               onChange={(e) => {
                 setBrotherId(e.target.value)
                 setStart(null)
+                setDayStart(null)
               }}
             >
               {mode.brothers.map((b) => (
@@ -171,100 +217,77 @@ export function ScheduleDialog({
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        <div className="stack" style={{ gap: 14 }}>
+          <h2>{freeform ? 'Pick a new time' : `${first}'s free time`}</h2>
+          {loading ? (
+            <p className="muted">Loading...</p>
+          ) : starts.length === 0 ? (
+            <p className="muted">No open times in the next two weeks. Message {first} to ask for one.</p>
           ) : (
-            <div style={{ height: 36, display: 'flex', alignItems: 'center' }}>{other?.full_name}</div>
+            <>
+              <div className="days" role="group" aria-label="Day">
+                {days.map((d) => (
+                  <button
+                    key={d.t}
+                    type="button"
+                    disabled={!d.count}
+                    aria-pressed={d.t === day}
+                    onClick={() => {
+                      setDayStart(d.t)
+                      setStart(null)
+                    }}
+                    aria-label={d.count ? formatDay(new Date(d.t)) : `${formatDay(new Date(d.t))}, no open times`}
+                  >
+                    {new Date(d.t).toLocaleDateString('en-US', { weekday: 'short' })}
+                    <b>{new Date(d.t).getDate()}</b>
+                  </button>
+                ))}
+              </div>
+              <div className="chips" role="group" aria-label="Start time">
+                {chips.map((s) => (
+                  <button key={s} type="button" aria-pressed={s === time} onClick={() => setStart(s)}>
+                    {formatClock(s)}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
         </div>
-        <div style={{ width: 140 }}>
-          <label className="label" htmlFor="sd-length">
-            Length
-          </label>
-          <select
-            id="sd-length"
-            className="field sm"
-            value={lengthMin}
-            onChange={(e) => setLengthMin(Number(e.target.value))}
-          >
-            {LENGTHS.map((m) => (
-              <option key={m} value={m}>
-                {m} minutes
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
 
-      <div>
-        <h3>{freeform ? 'Pick a new time' : `${first}'s Availability`}</h3>
-        <p className="muted small" style={{ marginTop: 4 }}>
-          {loading
-            ? 'Loading...'
-            : starts.length
-              ? 'Shaded timeslots indicate availability. Click one to choose it.'
-              : 'No open times in the next two weeks.'}
-        </p>
-      </div>
-
-      <div className="row">
-        <Button ghost size="small" disabled={week === 0} onClick={() => setWeek(0)} aria-label="This week">
-          <ChevronIcon dir="left" />
-        </Button>
-        <span style={{ minWidth: 100, textAlign: 'center', fontWeight: 500 }}>{week === 0 ? 'This week' : 'Next week'}</span>
-        <Button ghost size="small" disabled={week === 1} onClick={() => setWeek(1)} aria-label="Next week">
-          <ChevronIcon dir="right" />
-        </Button>
-      </div>
-
-      <div style={{ maxHeight: 340, overflowY: 'auto', paddingTop: 6 }}>
-        <WeekGrid
-          days={days}
-          rows={rows}
-          firstMinute={firstHour * 60}
-          stepMin={30}
-          today={new Date(now).toDateString()}
-          cell={(day, row) => {
-            const s = slotStart(day, row)
-            const open = startSet.has(s)
-            const picked = time !== null && s >= time && s < time + lengthMin * MINUTE
-            return {
-              className: picked ? 'selected' : open ? 'free clickable' : s < now ? 'past' : '',
-              title: open ? `${formatDay(new Date(s))}, ${formatTime(new Date(s))}` : undefined,
-              onClick: open ? () => setStart(s) : undefined,
-            }
-          }}
-        />
-      </div>
-
-      <div className="row" style={{ gap: 16, alignItems: 'flex-end' }}>
-        <div style={{ flex: 1 }}>
+        <div style={{ maxWidth: 420 }}>
           <label className="label" htmlFor="sd-loc">
-            Location
+            Where
           </label>
           <input
             id="sd-loc"
             className="field"
-            style={{ height: 40 }}
             maxLength={200}
-            placeholder="e.g. Snell Library"
+            placeholder="e.g. Snell Library, 2nd floor"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
           />
         </div>
-        <div style={{ width: 240, paddingBottom: 10 }} className={time === null ? 'muted' : ''}>
+
+        <p className="signature" aria-live="polite">
           {time === null
-            ? 'No time chosen'
-            : `${formatDay(new Date(time))}, ${formatTime(new Date(time))}`}
+            ? 'Pick a time.'
+            : `${formatDayNum(new Date(time))} · ${formatClock(time)} to ${formatClock(time + lengthMin * MINUTE)}`}
+        </p>
+
+        {(error || avail.error) && <div className="error-text">{error ?? avail.error}</div>}
+
+        <div className="sheet-foot">
+          <Button primary onClick={submit} disabled={saving || time === null || !location.trim()}>
+            {rescheduling ? `Move to this time` : `Send request to ${first}`}
+          </Button>
+          <button type="button" className="link" onClick={onClose}>
+            Cancel
+          </button>
         </div>
       </div>
-
-      {(error || avail.error) && <div className="error-text">{error ?? avail.error}</div>}
-
-      <div className="dialog-actions">
-        <Button onClick={onClose}>Cancel</Button>
-        <Button primary onClick={submit} disabled={saving || time === null || !location.trim()}>
-          {rescheduling ? 'Reschedule' : 'Request interview'}
-        </Button>
-      </div>
-    </Dialog>
+    </div>
   )
 }

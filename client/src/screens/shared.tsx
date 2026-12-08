@@ -1,9 +1,8 @@
-import { useState, type HTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { useStatus } from '../app/hooks'
 import { api } from '../lib/api'
 import type { Profile } from '../lib/types'
 import { Button, Dialog } from '../ui/controls'
-import { PersonIcon } from '../ui/icons'
 import { roleLabel } from './util'
 
 // ---------------------------------------------------------------------------
@@ -14,6 +13,7 @@ export function TopBar({
   me,
   unread,
   page,
+  demo,
   onDashboard,
   onMessages,
   onProfile,
@@ -22,98 +22,63 @@ export function TopBar({
   me: Profile
   unread: number | null
   page: 'dashboard' | 'messages'
+  demo: boolean
   onDashboard: () => void
   onMessages: () => void
   onProfile: () => void
   onSignOut: () => void
 }) {
+  const messagesLabel = unread ? `Messages, ${unread} unread` : 'Messages'
+  const badge = !!unread && <span className="badge">{unread}</span>
   return (
-    <header className="topbar">
-      <span className="brand">Brother Booker</span>
-      <span className="spacer" />
-      <Button
-        ghost
-        size="small"
-        className={page === 'dashboard' ? 'on' : ''}
-        aria-current={page === 'dashboard' ? 'page' : undefined}
-        onClick={onDashboard}
-      >
-        Dashboard
-      </Button>
-      <Button
-        ghost
-        size="small"
-        className={page === 'messages' ? 'on' : ''}
-        aria-current={page === 'messages' ? 'page' : undefined}
-        onClick={onMessages}
-        aria-label={unread ? `Messages, ${unread} unread` : 'Messages'}
-      >
-        Messages
-        {!!unread && <span className="badge">{unread}</span>}
-      </Button>
-      <span className="who">
-        {me.full_name}
-        {me.is_admin ? ' · Admin' : ''}
-      </span>
-      <Button ghost size="small" onClick={onProfile}>
-        Profile
-      </Button>
-      <Button ghost size="small" onClick={onSignOut}>
-        Sign out
-      </Button>
-    </header>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Person card: icon + name, then a muted "where ... when" line
-// ---------------------------------------------------------------------------
-
-export function PersonCard({
-  name,
-  left,
-  right,
-  tag,
-  done,
-  onClick,
-  children,
-}: {
-  name: string
-  left?: ReactNode
-  right?: ReactNode
-  tag?: string
-  done?: boolean
-  onClick?: () => void
-  children?: ReactNode
-}) {
-  const body = (
     <>
-      <div className="name">
-        <PersonIcon />
-        <span>{name}</span>
-        {tag && (
-          <>
-            <span className="spacer" />
-            <span className="tag">{tag}</span>
-          </>
-        )}
-      </div>
-      {(left || right) && (
-        <div className="meta">
-          <span>{left}</span>
-          <span>{right}</span>
-        </div>
-      )}
-      {children}
+      <header className="topbar">
+        <span className="brand">ΚΘΠ Brother Booker</span>
+        <span className="spacer" />
+        {demo && <span className="demo-tag">Demo: nothing is saved</span>}
+        <button type="button" className="navlink" aria-current={page === 'dashboard' ? 'page' : undefined} onClick={onDashboard}>
+          Home
+        </button>
+        <button
+          type="button"
+          className="navlink"
+          aria-current={page === 'messages' ? 'page' : undefined}
+          aria-label={messagesLabel}
+          onClick={onMessages}
+        >
+          Messages
+          {badge}
+        </button>
+        <button type="button" className="navlink" onClick={onProfile}>
+          Profile
+        </button>
+        <span className="who">
+          {me.full_name}
+          {me.is_admin ? ' · Admin' : ''}
+        </span>
+        <button type="button" className="navlink signout" onClick={onSignOut}>
+          Sign out
+        </button>
+      </header>
+      {/* Phone: the same three places as a bottom tab bar. Sign out lives in Profile. */}
+      <nav className="tabbar" aria-label="Main">
+        <button type="button" aria-current={page === 'dashboard' ? 'page' : undefined} onClick={onDashboard}>
+          Home
+        </button>
+        <button
+          type="button"
+          aria-current={page === 'messages' ? 'page' : undefined}
+          aria-label={messagesLabel}
+          onClick={onMessages}
+        >
+          Messages
+          {badge}
+        </button>
+        <button type="button" onClick={onProfile}>
+          Profile
+        </button>
+      </nav>
     </>
-  )
-  const cls = `person ${done ? 'done' : ''}`
-  return onClick ? (
-    <button type="button" className={cls} onClick={onClick}>
-      {body}
-    </button>
-  ) : (
-    <div className={cls}>{body}</div>
   )
 }
 
@@ -147,8 +112,8 @@ export function WeekGrid({
       <span />
       {days.map((d) => (
         <div key={d.toISOString()} className={`day-head ${d.toDateString() === today ? 'today' : ''}`}>
-          <div>{d.toLocaleDateString('en-US', { weekday: 'short' })}</div>
-          <div className="date">{d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })}</div>
+          {d.toLocaleDateString('en-US', { weekday: 'short' })}{' '}
+          <span className="date">{d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })}</span>
         </div>
       ))}
       {Array.from({ length: rows }, (_, row) => {
@@ -182,14 +147,21 @@ export function StatusLine() {
   const status = useStatus()
   const [shown, setShown] = useState(status.message)
   const [hidden, setHidden] = useState(false)
-  // Show each new message; the first (hint) message stays until something else happens.
+  // Show each new message.
   if (status.message !== shown) {
     setShown(status.message)
     setHidden(false)
   }
+  const isError = status.message.startsWith('Error')
+  // Messages fade after a few seconds so they never sit on top of content; errors stay until clicked.
+  useEffect(() => {
+    if (!status.message || isError || status.busy) return
+    const t = setTimeout(() => setHidden(true), 5000)
+    return () => clearTimeout(t)
+  }, [status.message, status.busy, isError])
   if (hidden || !status.message) return null
   return (
-    <div className="status-line" role="status" onClick={() => setHidden(true)}>
+    <div className={`status-line ${isError ? 'error' : ''}`} role="status" onClick={() => setHidden(true)}>
       {status.message}
     </div>
   )
@@ -202,7 +174,7 @@ export function StatusLine() {
 export function ConfirmDialog({
   title,
   message,
-  ok = 'OK',
+  ok = 'Confirm',
   onOk,
   onClose,
 }: {
@@ -239,11 +211,13 @@ export function ProfileDialog({
   me,
   className,
   onSaved,
+  onSignOut,
   onClose,
 }: {
   me: Profile
   className?: string
   onSaved: (p: Profile) => void
+  onSignOut: () => void
   onClose: () => void
 }) {
   const status = useStatus()
@@ -257,14 +231,11 @@ export function ProfileDialog({
   }
   return (
     <Dialog title="Profile" onClose={onClose} width={480}>
-      <div className="row" style={{ gap: 14 }}>
-        <PersonIcon size={40} />
-        <div>
-          <div style={{ fontSize: 17, fontWeight: 600 }}>{me.full_name}</div>
-          <div className="muted small">
-            {roleLabel(me.role)}
-            {className ? ` · ${className}` : ''} · {me.email}
-          </div>
+      <div>
+        <div style={{ fontWeight: 600 }}>{me.full_name}</div>
+        <div className="small">
+          {roleLabel(me.role)}
+          {className ? ` · ${className}` : ''} · {me.email}
         </div>
       </div>
       <div>
@@ -281,9 +252,13 @@ export function ProfileDialog({
         />
       </div>
       <div className="dialog-actions">
+        <Button ghost onClick={onSignOut}>
+          Sign out
+        </Button>
+        <span className="spacer" />
         <Button onClick={onClose}>Cancel</Button>
         <Button primary onClick={save} disabled={status.busy}>
-          Save
+          Save profile
         </Button>
       </div>
     </Dialog>

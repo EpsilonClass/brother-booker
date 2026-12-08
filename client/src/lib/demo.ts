@@ -97,10 +97,23 @@ function iso(d: Date | number) {
   return new Date(d).toISOString()
 }
 
-/** A time `hoursAhead` from now (negative for the past), rounded to the half hour. */
+/**
+ * A time `hoursAhead` from now (negative for the past), rounded to the half hour and kept
+ * between 10 AM and 8 PM local, so the demo never shows interviews at 1 AM when it is
+ * opened late at night.
+ */
 function soon(hoursAhead: number) {
-  const t = Date.now() + hoursAhead * HOUR
-  return Math.ceil(t / (30 * MINUTE)) * 30 * MINUTE
+  const t = Math.ceil((Date.now() + hoursAhead * HOUR) / (30 * MINUTE)) * 30 * MINUTE
+  const d = new Date(t)
+  const h = d.getHours()
+  if (h >= 10 && h < 20) return t
+  const past = hoursAhead < 0
+  if (h >= 20 && !past) d.setDate(d.getDate() + 1)
+  if (h < 10 && past) d.setDate(d.getDate() - 1)
+  // Spread moved times across 10 AM to 8 PM instead of stacking them all at 10.
+  const spread = Math.floor(((hoursAhead % 20) + 20) % 20) % 10
+  d.setHours(10 + spread, spread % 2 ? 30 : 0, 0, 0)
+  return d.getTime()
 }
 
 function build(role: MemberRole): Store {
@@ -175,16 +188,16 @@ function build(role: MemberRole): Store {
   const exemptions: Store['exemptions'] = []
 
   if (role === 'pledge') {
-    const order = [...brothers].sort(() => rand() - 0.5)
-    order.slice(0, 13).forEach((b, i) => book(me, b, soon(-(i + 1) * 41), 'completed'))
-    exemptions.push({ pledge_id: me.id, brother_id: order[13].id, reason: 'Roommates' })
-    exemptions.push({ pledge_id: me.id, brother_id: order[14].id, reason: 'Same co-op team' })
-    book(me, order[15], soon(3.2), 'confirmed')
-    book(me, order[16], soon(26), 'confirmed', 45)
-    book(me, order[17], soon(50), 'pending')
-    book(me, order[18], soon(73), 'pending')
-    book(me, order[19], soon(98), 'pending', 60)
-    book(me, order[20], soon(-48), 'declined')
+    // The pledge is Epsilon, so the class directly above is Delta (the 11 newest brothers).
+    // Delta is mid-way through (3 done, 1 exempt, 2 confirmed, 1 waiting, 4 to book), so
+    // Gamma, the class above that, is still locked. Alpha and Beta are never shown.
+    const delta = [...brothers.filter((b) => b.class_id === 4)].sort(() => rand() - 0.5)
+    delta.slice(0, 3).forEach((b, i) => book(me, b, soon(-(i + 1) * 41), 'completed'))
+    exemptions.push({ pledge_id: me.id, brother_id: delta[3].id, reason: 'Roommates' })
+    book(me, delta[4], soon(40), 'confirmed')
+    book(me, delta[5], soon(64), 'confirmed', 45)
+    book(me, delta[6], soon(90), 'pending')
+    book(me, delta[7], soon(-48), 'declined')
   } else {
     pledges.slice(0, 6).forEach((p, i) => book(p, me, soon(-(i + 1) * 50), 'completed'))
     book(pledges[6], me, soon(2.6), 'confirmed')

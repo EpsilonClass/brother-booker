@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { useAsync } from '../app/hooks'
+import { useMedia, useAsync } from '../app/hooks'
 import { api, errorMessage } from '../lib/api'
 import type { ConversationSummary, Message, Profile } from '../lib/types'
 import { formatDay, formatShortDay, formatTime } from '../lib/time'
 import { Button } from '../ui/controls'
-import { PersonIcon } from '../ui/icons'
 import { roleLabel } from './util'
 
 const POLL_MS = 10_000
@@ -33,6 +32,9 @@ export function Messages({
   startWith?: string
 }) {
   const [selected, setSelected] = useState<string | null>(null)
+  // Phone only: show the conversation (true) or the list (false). Desktop shows both.
+  const narrow = useMedia('(max-width: 720px)')
+  const [phoneChat, setPhoneChat] = useState(!!startWith)
 
   // Open the requested conversation (creating it if needed), or else the most recent one.
   const started = useAsync(
@@ -49,10 +51,10 @@ export function Messages({
   const open = conversations?.find((c) => c.id === current) ?? null
 
   return (
-    <main className="page" style={{ gap: 24 }}>
-      <h1>Messages</h1>
+    <main className="page stack" style={{ gap: 24 }}>
+      <h1 className="sm">Messages</h1>
       {started.error && <div className="error-text">{started.error}</div>}
-      <div className="messenger">
+      <div className={`messenger ${phoneChat && !started.error ? 'has-chat' : ''}`}>
         <nav className="conv-list" aria-label="Conversations">
           {conversations === null && <div className="empty">Loading...</div>}
           {conversations?.length === 0 && (
@@ -65,9 +67,11 @@ export function Messages({
               key={c.id}
               type="button"
               className={`conv ${c.id === current ? 'on' : ''} ${c.unread ? 'unread' : ''}`}
-              onClick={() => setSelected(c.id)}
+              onClick={() => {
+                setSelected(c.id)
+                setPhoneChat(true)
+              }}
             >
-              <PersonIcon size={24} />
               <span className="conv-text">
                 <span className="conv-name">{c.other?.full_name ?? 'Unknown member'}</span>
                 <span className="muted small">{c.other ? roleLabel(c.other.role) : ''}</span>
@@ -80,8 +84,8 @@ export function Messages({
           ))}
         </nav>
 
-        {open ? (
-          <Chat key={open.id} me={me} conversation={open} onChange={reloadConversations} />
+        {open && (!narrow || (phoneChat && !started.error)) ? (
+          <Chat key={open.id} me={me} conversation={open} onChange={reloadConversations} onBack={() => setPhoneChat(false)} />
         ) : (
           <div className="chat chat-empty muted">{starting ? 'Opening conversation...' : 'Select a conversation'}</div>
         )}
@@ -94,10 +98,12 @@ function Chat({
   me,
   conversation,
   onChange,
+  onBack,
 }: {
   me: Profile
   conversation: ConversationSummary
   onChange: () => void
+  onBack: () => void
 }) {
   const page = useAsync(() => api.messages(conversation.id), [conversation.id])
   const [older, setOlder] = useState<Message[]>([])
@@ -177,7 +183,9 @@ function Chat({
   return (
     <section className="chat" aria-label={`Conversation with ${name}`}>
       <header className="chat-head">
-        <PersonIcon size={28} />
+        <button type="button" className="link back" onClick={onBack}>
+          Back
+        </button>
         <div>
           <div style={{ fontWeight: 600 }}>{name}</div>
           {conversation.other && <div className="muted small">{roleLabel(conversation.other.role)}</div>}
