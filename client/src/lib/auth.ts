@@ -30,6 +30,23 @@ export async function verifyLoginCode(email: string, code: string) {
   if (error) throw error
 }
 
+/**
+ * If Supabase redirected back with an auth error (for example an expired email link:
+ * `#error=access_denied&error_code=otp_expired&error_description=...`), return a message
+ * for it and remove it from the address bar. Call once on load.
+ */
+export function takeAuthRedirectError(): string | null {
+  const params = new URLSearchParams(window.location.hash.slice(1) || window.location.search.slice(1))
+  const code = params.get('error_code')
+  const description = params.get('error_description')
+  if (!code && !params.get('error')) return null
+  window.history.replaceState(null, '', window.location.pathname)
+  if (code === 'otp_expired') {
+    return 'That sign-in link expired or was already used. Sign in with the 6-digit code from the email instead.'
+  }
+  return description ?? 'Sign-in failed. Please try again.'
+}
+
 export async function signOut() {
   await supabase.auth.signOut()
 }

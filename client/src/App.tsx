@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, errorMessage } from './lib/api'
-import { onSessionChange, signOut } from './lib/auth'
+import { onSessionChange, signOut, takeAuthRedirectError } from './lib/auth'
 import type { Profile } from './lib/types'
 import { Home } from './screens/Home'
 import { Login } from './screens/Login'
@@ -9,6 +9,9 @@ type State =
   | { kind: 'loading' }
   | { kind: 'signed-out'; notice?: string }
   | { kind: 'signed-in'; me: Profile }
+
+// Read once at load (not in an effect, which StrictMode runs twice in dev).
+const redirectError = takeAuthRedirectError()
 
 export default function App() {
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -27,7 +30,7 @@ export default function App() {
     }
     const unsubscribe = onSessionChange((session) => {
       if (session) void loadMe()
-      else setState((s) => (s.kind === 'signed-out' ? s : { kind: 'signed-out' }))
+      else setState((s) => (s.kind === 'signed-out' ? s : { kind: 'signed-out', notice: redirectError ?? undefined }))
     })
     return () => {
       live = false

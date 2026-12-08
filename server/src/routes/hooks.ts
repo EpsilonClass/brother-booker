@@ -4,7 +4,12 @@ import { env } from '../config/env.js'
 import { sendMail } from '../lib/mailjet.js'
 
 /**
-TODO: when the server is hosted add mailjet webhook override so we can stop using the default Supabase template
+ * Supabase Auth "Send Email" hook (Dashboard → Authentication → Hooks → Send Email → HTTPS,
+ * URL `https://<api-host>/api/hooks/send-email`, secret in SEND_EMAIL_HOOK_SECRET).
+ * Supabase stops sending auth emails itself and POSTs the email data here instead.
+ *
+ * Sign-in emails carry only the 6-digit code, never a link: university mail scanners open
+ * links to check them, which uses up a one-time link before the member can click it.
  */
 
 interface SendEmailPayload {
@@ -52,6 +57,32 @@ function verifyUrl(tokenHash: string, type: string, redirectTo: string): string 
   return url.toString()
 }
 
+/** Email action types Supabase sends for signInWithOtp: first sign-in, returning member. */
+const SIGN_IN_TYPES = new Set(['signup', 'magiclink'])
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
+
+/** The sign-in code email. Plain text plus simple inline-styled HTML that renders in Outlook. */
+export function loginCodeEmail(code: string, name?: string) {
+  const hello = name ? `Hi ${name},` : 'Hi,'
+  const subject = `${code} is your Brother Booker code`
+  const text = `${hello}\n\nYour Brother Booker sign-in code is ${code}\n\nIt expires in 15 minutes. If you didn't try to sign in, you can ignore this email.`
+  const html = `<!DOCTYPE html>
+<html><body style="margin:0;padding:24px;background:#f4f6fa;font-family:Helvetica,Arial,sans-serif;color:#14213d">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+    <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:12px;padding:32px">
+      <tr><td style="font-size:14px;font-weight:bold;letter-spacing:1px;color:#1d3461">ΚΘΠ BROTHER BOOKER</td></tr>
+      <tr><td style="padding-top:24px;font-size:16px">${escapeHtml(hello)}</td></tr>
+      <tr><td style="padding-top:8px;font-size:16px">Enter this code to sign in:</td></tr>
+      <tr><td style="padding:24px 0;font-size:36px;font-weight:bold;letter-spacing:8px;font-family:Menlo,Consolas,monospace">${escapeHtml(code)}</td></tr>
+      <tr><td style="font-size:14px;color:#5c6b82">It expires in 15 minutes. If you didn't try to sign in, you can ignore this email.</td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`
+  return { subject, text, html }
+}
+
 function firstName(meta: SendEmailPayload['user']['user_metadata']): string | undefined {
   return meta?.first_name || meta?.full_name?.trim().split(/\s+/)[0] || undefined
 }
@@ -79,7 +110,9 @@ export const hooks = new Hono().post('/send-email', async (c) => {
     })
 
   try {
-    if (type === 'reauthentication') {
+    if (SIGN_IN_TYPES.has(type)) {
+      await sendMail({ to: { email: user.email, name }, ...loginCodeEmail(data.token, name) })
+    } else if (type === 'reauthentication') {
       // OTP only — there's no link to put in the template.
       await sendMail({
         to: { email: user.email, name },

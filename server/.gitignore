@@ -35,3 +35,5 @@ lerna-debug.log*
 # supabase test config
 supabase/.branches
 supabase/.temp
+# build output (the host runs `npm run build`)
+dist/
