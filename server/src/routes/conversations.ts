@@ -24,10 +24,10 @@ export const conversations = new Hono<AuthEnv>()
     const otherIds = convs.map((cv) => (cv.user_a === me ? cv.user_b : cv.user_a))
     const [people, reads] = await Promise.all([
       c.var.db.from('profiles').select('id, full_name, avatar_path, role').in('id', otherIds).then(unwrap),
+      // Both participants' rows: ours for the unread flag, theirs for read receipts (reads_read allows both).
       c.var.db
         .from('conversation_reads')
-        .select('conversation_id, last_read_at')
-        .eq('user_id', me)
+        .select('conversation_id, user_id, last_read_at')
         .in(
           'conversation_id',
           convs.map((cv) => cv.id),
@@ -35,15 +35,23 @@ export const conversations = new Hono<AuthEnv>()
         .then(unwrap),
     ])
     const personById = new Map(people.map((p) => [p.id, p]))
-    const readById = new Map(reads.map((r) => [r.conversation_id, r.last_read_at as string]))
+    // last_read_at defaults to '-infinity' until someone opens the conversation; treat that as never read.
+    const readAt = (convId: string, userId: string) => {
+      const v = reads.find((r) => r.conversation_id === convId && r.user_id === userId)?.last_read_at as
+        | string
+        | undefined
+      return v && !Number.isNaN(Date.parse(v)) ? v : undefined
+    }
 
     return c.json(
       convs.map((cv) => {
-        const lastRead = readById.get(cv.id)
+        const otherId = cv.user_a === me ? cv.user_b : cv.user_a
+        const lastRead = readAt(cv.id, me)
         return {
           ...cv,
-          other: personById.get(cv.user_a === me ? cv.user_b : cv.user_a) ?? null,
+          other: personById.get(otherId) ?? null,
           last_read_at: lastRead ?? null,
+          other_last_read_at: readAt(cv.id, otherId) ?? null,
           unread: Boolean(cv.last_message_at && (!lastRead || cv.last_message_at > lastRead)),
         }
       }),
@@ -101,13 +109,15 @@ export const conversations = new Hono<AuthEnv>()
   .post(
     '/:id/messages',
     validate('param', idParam),
-    validate('json', z.object({ body: z.string().trim().min(1).max(5000) })),
+    validate('json', z.object({ body: z.string().trim().min(1).max(4000) })),
     async (c) => {
       const { id } = c.req.valid('param')
       // Insert as the user so the messages_send policy enforces participation.
+      // Leave sender_id out: the database fills it from auth.uid(), and users have no
+      // insert permission on that column, so sending it is rejected with 42501.
       const { data: message, error } = await c.var.db
         .from('messages')
-        .insert({ conversation_id: id, sender_id: c.var.userId, body: c.req.valid('json').body })
+        .insert({ conversation_id: id, body: c.req.valid('json').body })
         .select()
         .single()
       if (error) throw error.code === '42501' ? notFound('Conversation not found') : dbError(error)

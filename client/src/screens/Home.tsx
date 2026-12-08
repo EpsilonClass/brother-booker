@@ -1,0 +1,91 @@
+import { useState } from 'react'
+import { StatusContext, useAsync, usePolling, useStatusState } from '../app/hooks'
+import { api } from '../lib/api'
+import { DEMO } from '../lib/supabase'
+import type { Profile } from '../lib/types'
+import { BrotherHome } from './BrotherHome'
+import { Messages } from './Messages'
+import { PledgeHome } from './PledgeHome'
+import { ProfileDialog, StatusLine, TopBar } from './shared'
+
+const CONVERSATIONS_POLL_MS = 5_000
+
+type View ={ kind: 'home' } | { kind: 'messages'; with?: string }
+
+export function Home({
+  me,
+  onSignOut,
+  onProfileChange,
+}: {
+  me: Profile
+  onSignOut: () => void
+  onProfileChange: (p: Profile) => void
+}) {
+  // No standing hint: the status line only reports what you just did. Demo mode is flagged in the top bar.
+  const status = useStatusState('')
+  const [view, setView] = useState<View>({ kind: 'home' })
+  const [profileOpen, setProfileOpen] = useState(false)
+  const classes = useAsync(() => api.classes(), [])
+  const convs = useAsync(() => api.conversations(), [])
+  const unread = convs.data ? convs.data.filter((c) => c.unread).length : null
+  // Keep the unread badge (and the Messages list) fresh on every screen.
+  usePolling(convs.reload, CONVERSATIONS_POLL_MS)
+
+  const go = (v: View) => {
+    setView(v)
+    convs.reload()
+    window.scrollTo(0, 0)
+  }
+  const onMessage = (userId: string) => go({ kind: 'messages', with: userId })
+  const props = { me, classes: classes.data ?? [], onMessage }
+  // Pledge and brother homes need the class list (for the order rule), so wait for it.
+  const classesReady = classes.data !== null
+
+  return (
+    <StatusContext.Provider value={status}>
+      <div className="app">
+        <TopBar
+          me={me}
+          unread={unread}
+          demo={DEMO}
+          page={view.kind === 'messages' ? 'messages' : 'dashboard'}
+          onDashboard={() => go({ kind: 'home' })}
+          onMessages={() => go({ kind: 'messages' })}
+          onProfile={() => setProfileOpen(true)}
+          onSignOut={onSignOut}
+        />
+        {view.kind === 'messages' ? (
+          <Messages
+            key={view.with ?? 'inbox'}
+            me={me}
+            conversations={convs.data}
+            reloadConversations={convs.reload}
+            startWith={view.with}
+          />
+        ) : classes.error ? (
+          <main className="page">
+            <div className="error-text">{classes.error}</div>
+          </main>
+        ) : !classesReady ? (
+          <main className="page">
+            <p className="muted">Loading...</p>
+          </main>
+        ) : me.role === 'pledge' ? (
+          <PledgeHome {...props} />
+        ) : (
+          <BrotherHome {...props} />
+        )}
+        <StatusLine />
+        {profileOpen && (
+          <ProfileDialog
+            me={me}
+            className={classes.data?.find((c) => c.id === me.class_id)?.name}
+            onSaved={onProfileChange}
+            onSignOut={onSignOut}
+            onClose={() => setProfileOpen(false)}
+          />
+        )}
+      </div>
+    </StatusContext.Provider>
+  )
+}
