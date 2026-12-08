@@ -17,7 +17,7 @@ const listQuery = z.object({
 
 const selfUpdate = z
   .object({
-    bio: z.string().max(2000),
+    bio: z.string().max(500), // matches profiles_bio_length in the database
     /** Storage object path; must live under the caller's own folder, e.g. `<uid>/avatar.png`. */
     avatar_path: z.string().max(500).nullable(),
   })
@@ -42,10 +42,12 @@ export const profiles = new Hono<AuthEnv>()
     if (body.avatar_path && !body.avatar_path.startsWith(`${c.var.userId}/`)) {
       throw badRequest('avatar_path must be inside your own folder')
     }
+    // Only bio and avatar_path: members have update permission on just those columns
+    // (plus full_name), so also sending updated_at gets the whole save rejected with 42501.
     const data = unwrap(
       await c.var.db
         .from('profiles')
-        .update({ ...body, updated_at: new Date().toISOString() })
+        .update(body)
         .eq('id', c.var.userId)
         .select()
         .single(),

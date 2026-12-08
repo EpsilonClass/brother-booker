@@ -1,122 +1,68 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { api, ApiError, errorMessage } from './lib/api'
+import { getDemoRole, setDemoRole } from './lib/demo'
+import { DEMO, supabase } from './lib/supabase'
+import type { Profile } from './lib/types'
+import { Home } from './screens/Home'
+import { Login } from './screens/Login'
 
-function App() {
-  const [count, setCount] = useState(0)
+type State =
+  | { kind: 'loading' }
+  | { kind: 'signed-out'; notice?: string }
+  | { kind: 'signed-in'; me: Profile }
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+export default function App() {
+  const [state, setState] = useState<State>(() =>
+    DEMO && !getDemoRole() ? { kind: 'signed-out' } : { kind: 'loading' },
   )
-}
 
-export default App
+  async function loadMe() {
+    try {
+      setState({ kind: 'signed-in', me: await api.me() })
+    } catch (err) {
+      // 403: no profile or membership deactivated. Don't keep a useless session around.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) await supabase?.auth.signOut()
+      setState({ kind: 'signed-out', notice: errorMessage(err) })
+    }
+  }
+
+  useEffect(() => {
+    if (DEMO) {
+      if (getDemoRole()) void loadMe()
+      return
+    }
+    // undefined = no session seen yet, null = signed out. Starting at undefined means the
+    // first signed-out check still runs, so the app leaves the loading screen.
+    let current: string | null | undefined
+    const onSession = (session: Session | null) => {
+      const id = session?.user.id ?? null
+      if (id === current) return
+      current = id
+      if (session) void loadMe()
+      else setState({ kind: 'signed-out' })
+    }
+    void supabase!.auth.getSession().then(({ data }) => onSession(data.session))
+    const { data } = supabase!.auth.onAuthStateChange((_event, session) => onSession(session))
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  async function signOut() {
+    if (DEMO) {
+      setDemoRole(null)
+      setState({ kind: 'signed-out' })
+    } else {
+      await supabase!.auth.signOut()
+    }
+  }
+
+  if (state.kind === 'loading') {
+    return (
+      <div className="app">
+        <div className="auth muted">Loading...</div>
+      </div>
+    )
+  }
+  if (state.kind === 'signed-out') return <Login notice={state.notice} onDemo={() => void loadMe()} />
+  return <Home me={state.me} onSignOut={signOut} onProfileChange={(me) => setState({ kind: 'signed-in', me })} />
+}
