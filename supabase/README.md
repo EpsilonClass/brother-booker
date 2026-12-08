@@ -14,6 +14,7 @@ Everything about the database lives here: tables, security rules, functions and 
 | `20261113224100_init.sql` | Core tables, permissions and security rules |
 | `20261113224600_messaging.sql` | 1:1 messaging + realtime |
 | `20261114000000_security_and_admin.sql` | Roster-only sign-in, password block, admin functions, photo rules |
+| `20261208000000_realtime_inbox.sql` | Per-user `user:<id>` realtime topic for the inbox |
 
 These were first run by hand in the dashboard. Production already has all of them.
 

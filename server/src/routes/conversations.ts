@@ -6,8 +6,9 @@ import { idParam, pagination, uuid, validate } from '../lib/validation.js'
 import type { AuthEnv } from '../middleware/auth.js'
 
 /**
- * 1:1 direct messages. For live updates the client can subscribe to `messages`
- * via Supabase Realtime directly — RLS (`messages_read`) already scopes it.
+ * 1:1 direct messages. Live updates don't go through this server: database
+ * triggers broadcast to private Realtime topics (`conversation:<id>`, `user:<id>`)
+ * that the browser subscribes to directly (see client/src/lib/realtime.ts).
  */
 export const conversations = new Hono<AuthEnv>()
   /** The caller's conversations, most recent first, with the other member and an unread flag. */
