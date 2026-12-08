@@ -30,3 +30,8 @@ lerna-debug.log*
 
 # misc
 .DS_Store
+
+
+# supabase test config
+supabase/.branches
+supabase/.temp

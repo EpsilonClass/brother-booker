@@ -20,6 +20,10 @@ export const env = {
   MAILJET_API_KEY: process.env.MAILJET_API_KEY,
   MAILJET_SECRET_KEY: process.env.MAILJET_SECRET_KEY,
   MAIL_FROM_EMAIL: process.env.MAIL_FROM_EMAIL,
+  /** Mailjet template for Supabase auth emails (vars: first_name, auth_url). */
+  MAILJET_AUTH_TEMPLATE_ID: Number(process.env.MAILJET_AUTH_TEMPLATE_ID ?? 8527896),
+  /** Supabase "Send Email" auth hook secret, in the form `v1,whsec_…`. */
+  SEND_EMAIL_HOOK_SECRET: process.env.SEND_EMAIL_HOOK_SECRET,
   MAIL_FROM_NAME: process.env.MAIL_FROM_NAME ?? 'Brother Booker',
   /** How long emailed confirm/decline links stay valid. */
   ACTION_TOKEN_TTL_HOURS: Number(process.env.ACTION_TOKEN_TTL_HOURS ?? 72),

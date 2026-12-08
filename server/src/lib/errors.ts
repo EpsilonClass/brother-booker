@@ -28,7 +28,12 @@ export function dbError(err: PostgrestError): ApiError {
     case '23514': // check_violation
     case '22P02': // invalid_text_representation
     case '22000':
+    case '22023': // invalid_parameter_value (raised by our database functions with a readable message)
       return badRequest(err.message)
+    case 'P0002': // no_data_found (raised by our database functions)
+      return notFound(err.message)
+    case 'PT429': // our rate limit
+      return new ApiError(429, err.message, 'rate_limited')
     case '42501': // insufficient_privilege (RLS)
       return forbidden()
     default:

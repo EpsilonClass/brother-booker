@@ -969,6 +969,15 @@ select.field {
   border-radius: 50%;
   background: var(--navy);
 }
+.presence {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #2f9e5b;
+  vertical-align: 1px;
+}
 .chat {
   display: flex;
   flex-direction: column;

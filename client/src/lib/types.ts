@@ -100,6 +100,13 @@ export interface Message {
   created_at: string
 }
 
+/** A participant's read position, as broadcast on `conversation:<id>`. */
+export interface ConversationRead {
+  conversation_id: string
+  user_id: string
+  last_read_at: string
+}
+
 export interface MessagePage {
   /** Oldest to newest. */
   messages: Message[]

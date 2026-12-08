@@ -1,12 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useMedia, useAsync } from '../app/hooks'
 import { api, errorMessage } from '../lib/api'
+import { useConversationChannel } from '../lib/realtime'
 import type { ConversationSummary, Message, Profile } from '../lib/types'
 import { formatDay, formatShortDay, formatTime } from '../lib/time'
 import { Button } from '../ui/controls'
 import { roleLabel } from './util'
-
-const POLL_MS = 10_000
 
 /** "3:05 PM" today, "Dec 5" otherwise. */
 function when(iso: string | null) {
@@ -15,18 +14,28 @@ function when(iso: string | null) {
   return d.toDateString() === new Date().toDateString() ? formatTime(d) : formatShortDay(d)
 }
 
+/** Merge message lists by id, oldest to newest. */
+function mergeMessages(...lists: Message[][]) {
+  const byId = new Map<string, Message>()
+  for (const list of lists) for (const m of list) byId.set(m.id, m)
+  return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at))
+}
+
 /**
  * 1:1 messages: conversation list on the left, the open chat on the right.
- * New messages are picked up by polling every few seconds.
+ * New messages and read receipts arrive over Supabase Realtime.
  */
 export function Messages({
   me,
   conversations,
+  online,
   reloadConversations,
   startWith,
 }: {
   me: Profile
   conversations: ConversationSummary[] | null
+  /** Ids of members currently online. */
+  online: ReadonlySet<string>
   reloadConversations: () => void
   /** Open (creating if needed) the conversation with this member. */
   startWith?: string
@@ -73,7 +82,10 @@ export function Messages({
               }}
             >
               <span className="conv-text">
-                <span className="conv-name">{c.other?.full_name ?? 'Unknown member'}</span>
+                <span className="conv-name">
+                  {c.other && online.has(c.other.id) && <i className="presence" aria-label="Online" />}
+                  {c.other?.full_name ?? 'Unknown member'}
+                </span>
                 <span className="muted small">{c.other ? roleLabel(c.other.role) : ''}</span>
               </span>
               <span className="conv-side">
@@ -85,7 +97,12 @@ export function Messages({
         </nav>
 
         {open && (!narrow || (phoneChat && !started.error)) ? (
-          <Chat key={open.id} me={me} conversation={open} onChange={reloadConversations} onBack={() => setPhoneChat(false)} />
+          <Chat
+            key={open.id}
+            me={me}
+            conversation={open}
+            online={!!open.other && online.has(open.other.id)}
+            onChange={reloadConversations} onBack={() => setPhoneChat(false)} />
         ) : (
           <div className="chat chat-empty muted">{starting ? 'Opening conversation...' : 'Select a conversation'}</div>
         )}
@@ -97,16 +114,20 @@ export function Messages({
 function Chat({
   me,
   conversation,
+  online,
   onChange,
   onBack,
 }: {
   me: Profile
   conversation: ConversationSummary
+  online: boolean
   onChange: () => void
   onBack: () => void
 }) {
   const page = useAsync(() => api.messages(conversation.id), [conversation.id])
   const [older, setOlder] = useState<Message[]>([])
+  // Messages that arrived after the first page loaded (pushed, or our own sends).
+  const [live, setLive] = useState<Message[]>([])
   const [olderBefore, setOlderBefore] = useState<string | null | undefined>(undefined)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -114,21 +135,23 @@ function Chat({
   const scroller = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
 
-  // Poll the open conversation.
-  useEffect(() => {
-    const t = setInterval(page.reload, POLL_MS)
-    return () => clearInterval(t)
-  }, [page.reload])
+  const addLive = (m: Message) => setLive((l) => (l.some((x) => x.id === m.id) ? l : [...l, m]))
+  useConversationChannel(conversation.id, {
+    onMessage: addLive,
+    // Their read position drives "Seen"; it lives on the conversation summary.
+    onRead: (r) => r.user_id !== me.id && onChange(),
+    // Catch up on anything sent while the socket was down.
+    onResync: page.reload,
+  })
 
   // Mark read whenever there's something unread here.
   const unread = conversation.unread
   useEffect(() => {
     if (!unread) return
     api.markRead(conversation.id).then(onChange, () => {})
-  }, [unread, conversation.id, onChange, page.data])
+  }, [unread, conversation.id, onChange, page.data, live.length])
 
-  const latest = page.data?.messages ?? []
-  const messages = [...older, ...latest.filter((m) => !older.some((o) => o.id === m.id))]
+  const messages = mergeMessages(older, page.data?.messages ?? [], live)
   const before = olderBefore === undefined ? (page.data?.next_before ?? null) : olderBefore
 
   // Read receipt under the latest message when it's ours: "Seen" once they've read past it.
@@ -166,10 +189,9 @@ function Chat({
     setSending(true)
     setError(null)
     try {
-      await api.sendMessage(conversation.id, body)
+      addLive(await api.sendMessage(conversation.id, body))
       setDraft('')
       stickToBottom.current = true
-      page.reload()
       onChange()
     } catch (err) {
       setError(errorMessage(err))
@@ -188,7 +210,12 @@ function Chat({
         </button>
         <div>
           <div style={{ fontWeight: 600 }}>{name}</div>
-          {conversation.other && <div className="muted small">{roleLabel(conversation.other.role)}</div>}
+          {conversation.other && (
+            <div className="muted small">
+              {roleLabel(conversation.other.role)}
+              {online && ' · Online'}
+            </div>
+          )}
         </div>
       </header>
 

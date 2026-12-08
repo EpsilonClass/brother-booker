@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { StatusContext, useAsync, usePolling, useStatusState } from '../app/hooks'
 import { api } from '../lib/api'
+import { useInbox, useOnlineMembers } from '../lib/realtime'
 import { DEMO } from '../lib/supabase'
 import type { Profile } from '../lib/types'
 import { BrotherHome } from './BrotherHome'
@@ -8,7 +9,8 @@ import { Messages } from './Messages'
 import { PledgeHome } from './PledgeHome'
 import { ProfileDialog, StatusLine, TopBar } from './shared'
 
-const CONVERSATIONS_POLL_MS = 5_000
+// Realtime pushes changes; polling is only a safety net (demo mode has no realtime).
+const CONVERSATIONS_POLL_MS = DEMO ? 5_000 : 60_000
 
 type View ={ kind: 'home' } | { kind: 'messages'; with?: string }
 
@@ -29,7 +31,9 @@ export function Home({
   const convs = useAsync(() => api.conversations(), [])
   const unread = convs.data ? convs.data.filter((c) => c.unread).length : null
   // Keep the unread badge (and the Messages list) fresh on every screen.
+  useInbox(me.id, convs.reload, convs.reload)
   usePolling(convs.reload, CONVERSATIONS_POLL_MS)
+  const online = useOnlineMembers(me.id)
 
   const go = (v: View) => {
     setView(v)
@@ -59,6 +63,7 @@ export function Home({
             key={view.with ?? 'inbox'}
             me={me}
             conversations={convs.data}
+            online={online}
             reloadConversations={convs.reload}
             startWith={view.with}
           />

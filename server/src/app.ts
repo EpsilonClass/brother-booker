@@ -13,6 +13,7 @@ import { bookings } from './routes/bookings.js'
 import { classes } from './routes/classes.js'
 import { conversations } from './routes/conversations.js'
 import { exemptions } from './routes/exemptions.js'
+import { hooks } from './routes/hooks.js'
 import { jobs } from './routes/jobs.js'
 import { profiles } from './routes/profiles.js'
 import { roster } from './routes/roster.js'
@@ -22,6 +23,7 @@ const api = new Hono()
   .get('/health', (c) => c.json({ ok: true }))
   .route('/actions', actions)
   .route('/jobs', jobs)
+  .route('/hooks', hooks)
   // Authenticated (Supabase access token in `Authorization: Bearer …`)
   .use('*', requireAuth)
   .route('/classes', classes)
