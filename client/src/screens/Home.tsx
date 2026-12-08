@@ -11,7 +11,9 @@ import { ProfileDialog, StatusLine, TopBar, type NavTab } from './shared'
 // Realtime pushes changes; polling is only a safety net.
 const CONVERSATIONS_POLL_MS = 60_000
 
-type View = { kind: 'home' } | { kind: 'messages'; with?: string }
+/** One tab per place. Pledges: home, progress, messages. Brothers add free time. */
+export type Tab = 'home' | 'progress' | 'free'
+type View = { kind: 'tab'; tab: Tab } | { kind: 'messages'; with?: string }
 
 export function Home({
   me,
@@ -57,9 +59,9 @@ export function Home({
         <TopBar
           me={me}
           unread={unread}
-          page={view.kind === 'messages' ? 'messages' : 'dashboard'}
-          onDashboard={() => go({ kind: 'home' })}
-          onMessages={() => go({ kind: 'messages' })}
+          tabs={tabs}
+          page={view.kind === 'messages' ? 'messages' : view.tab}
+          onNavigate={(id) => go(id === 'messages' ? { kind: 'messages' } : { kind: 'tab', tab: id as Tab })}
           onProfile={() => setProfileOpen(true)}
           onSignOut={onSignOut}
         />
