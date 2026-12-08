@@ -8,7 +8,7 @@ brothers; brothers set their free time and confirm or decline requests.
 | `client/` | React + TypeScript + Vite frontend | [client/README.md](client/README.md) |
 | `server/` | Hono API on Node (port 3000) | [server/README.md](server/README.md) |
 | `supabase/` | Database: migrations, security rules, tests | [supabase/README.md](supabase/README.md) |
-| `docs/` | Frontend style guide and reference screenshots | [docs/STYLE.md](docs/STYLE.md) |
+| `docs/` | Frontend style guide, known gaps and reference screenshots | [docs/STYLE.md](docs/STYLE.md) |
 
 There are two ways to run it:
 
@@ -53,8 +53,9 @@ What's in the fake data:
 | Classes | Alpha, Beta, Gamma, Delta, Epsilon |
 | Brothers | 34 across Alpha–Delta (6 / 8 / 9 / 11), each with some free time over the next 2 weeks |
 | Pledges | 12, all Epsilon |
-| **Pledge view** | 13 interviews done, 2 exempt, 2 confirmed (the next one is about 3 hours away), 3 pending, 1 declined, the rest not started |
+| **Pledge view** | The pledge sees Delta only (the class directly above Epsilon): 3 done, 1 exempt, 2 confirmed, 1 waiting for a reply, 1 declined (back to "to book"), 3 more to book. Gamma is locked until Delta is finished. Alpha and Beta are never shown. The server still returns every class; `client/src/screens/order.ts` applies the order rule |
 | **Brother view** | 6 interviews done, 2 confirmed upcoming, 3 pending requests to confirm or decline |
+| Times | Generated relative to now, but moved into 10 AM to 8 PM local, so the demo never shows 1 AM interviews when opened late at night |
 | Messages | 2 unread conversations (only the count is shown) |
 
 To force demo mode even when Supabase is configured, set `VITE_DEMO=true` in
