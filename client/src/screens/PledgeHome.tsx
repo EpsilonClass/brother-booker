@@ -11,7 +11,8 @@ const freeText = (f: Free | undefined) =>
   f === undefined ? '' : f === 'error' ? "Couldn't check free time" : f === null ? 'No free time this week' : `Free ${formatFree(f)}`
 import { activeGroup, classGroups, type ClassGroup } from './order'
 import { ScheduleDialog, type ScheduleMode } from './ScheduleDialog'
-import { ConfirmDialog } from './shared'
+import { ConfirmDialog, Stats } from './shared'
+import type { Tab } from './Home'
 
 // One word per state, everywhere in the app.
 const STATE_WORD = {
@@ -41,16 +42,19 @@ const isOpen = (b: Booking) => b.status === 'pending' || b.status === 'confirmed
 export function PledgeHome({
   me,
   classes,
+  tab,
+  onTab,
   onMessage,
 }: {
   me: Profile
   classes: PledgeClass[]
+  tab: Tab
+  onTab: (t: Tab) => void
   onMessage: (userId: string) => void
 }) {
   const status = useStatus()
   const progress = useAsync(() => api.progress(me.id), [me.id])
   const bookings = useAsync(() => api.bookings({ status: ['pending', 'confirmed', 'completed'] }), [me.id])
-  const [view, setView] = useState<'home' | 'list'>('home')
   const [dialog, setDialog] = useState<DialogState>(null)
   const now = useNow(30_000)
 
@@ -91,7 +95,7 @@ export function PledgeHome({
     bookable.length && setDialog({ kind: 'schedule', mode: { kind: 'book', brothers: bookable, brotherId } })
   const openReschedule = (b: Booking) =>
     setDialog({ kind: 'schedule', mode: { kind: 'reschedule', booking: b, byBrother: false } })
-  useHotkeys({ b: () => openBook(bookNext[0]?.brother.id) }, dialog === null && view === 'home')
+  useHotkeys({ b: () => openBook(bookNext[0]?.brother.id) }, dialog === null && tab === 'home')
 
   const brotherItem = dialog?.kind === 'brother' ? items.find((i) => i.brother.id === dialog.id) : undefined
   const className = (id: number) => classes.find((c) => c.id === id)?.name ?? `Class ${id}`
@@ -103,27 +107,25 @@ export function PledgeHome({
           <div className="error-text">{progress.error}</div>
         ) : progress.data === null ? (
           <p className="muted">Loading...</p>
-        ) : view === 'home' ? (
+        ) : tab === 'home' ? (
           <Home
             groups={groups}
             active={active}
             bookNext={bookNext}
             free={free}
             nextBooking={nextBooking}
-            waiting={upcoming.find((b) => b.status === 'pending')}
             now={now}
             onBook={openBook}
-            onList={() => setView('list')}
+            onProgress={() => onTab('progress')}
             onMessage={onMessage}
             onReschedule={openReschedule}
             onCancel={(b) => setDialog({ kind: 'cancel', booking: b })}
           />
         ) : (
-          <Roster
+          <Progress
             groups={groups}
             free={free}
             bookingById={bookingById}
-            onBack={() => setView('home')}
             onBook={openBook}
             onOpen={(i) => setDialog({ kind: 'brother', id: i.brother.id })}
             onReschedule={openReschedule}
@@ -187,10 +189,9 @@ function Home({
   bookNext,
   free,
   nextBooking,
-  waiting,
   now,
   onBook,
-  onList,
+  onProgress,
   onMessage,
   onReschedule,
   onCancel,
@@ -200,10 +201,9 @@ function Home({
   bookNext: ProgressItem[]
   free: Record<string, Free>
   nextBooking: Booking | undefined
-  waiting: Booking | undefined
   now: number
   onBook: (brotherId?: string) => void
-  onList: () => void
+  onProgress: () => void
   onMessage: (userId: string) => void
   onReschedule: (b: Booking) => void
   onCancel: (b: Booking) => void
@@ -236,13 +236,6 @@ function Home({
   }
 
   const items = active.items
-  const done = items.filter((i) => i.status === 'completed').length
-  const exempt = items.filter((i) => i.status === 'exempt').length
-  const confirmed = items.filter((i) => i.status === 'confirmed').length
-  const pending = items.filter((i) => i.status === 'pending').length
-  const toBook = items.filter((i) => i.status === 'not_started').length
-  const counted = items.length - exempt
-  const locked = groups.find((g) => g.locked)
   const left = active.left
 
   return (
@@ -253,23 +246,6 @@ function Home({
           <br />
           <em>to go.</em>
         </h1>
-        <p className="lede" style={{ marginTop: 22 }}>
-          {active.cls.name}, {plural(items.length, 'brother', 'brothers')}. {confirmed} confirmed, {pending} waiting for a
-          reply, {toBook} still to book.
-        </p>
-        <div
-          className="bar"
-          style={{ marginTop: 36 }}
-          role="img"
-          aria-label={`${done} of ${counted} done, ${confirmed + pending} booked`}
-        >
-          {Array.from({ length: counted }, (_, k) => (
-            <i key={k} className={k < done ? 'd' : k < done + confirmed + pending ? 'b' : ''} />
-          ))}
-        </div>
-        <p className="small" style={{ marginTop: 10 }}>
-          {done} done · {confirmed + pending} booked{exempt ? ` · ${exempt} exempt, not counted` : ''}
-        </p>
       </section>
 
       <section className="ph-list">
@@ -297,15 +273,9 @@ function Home({
             )}
           </div>
           <p className="small" style={{ marginTop: 18 }}>
-            <button type="button" className="link" onClick={onList}>
-              All {items.length} {active.cls.name} brothers
+            <button type="button" className="link" onClick={onProgress}>
+              See all {items.length} {active.cls.name} brothers in Progress
             </button>
-            {locked && (
-              <>
-                {' '}
-                {locked.cls.name} opens when every {active.cls.name} brother is done or exempt.
-              </>
-            )}
           </p>
         </div>
       </section>
@@ -342,34 +312,21 @@ function Home({
             <p style={{ marginTop: 8 }}>Pick someone under Book next. They get an email and can confirm or decline.</p>
           </div>
         )}
-        {waiting && (
-          <p style={{ marginTop: 26 }}>
-            <b>{waiting.brother?.full_name}</b> has not replied yet.
-            <br />
-            <span className="small">
-              Requested {formatDayNum(waiting.created_at)} ·{' '}
-              <button type="button" className="link" onClick={() => onMessage(waiting.brother_id)}>
-                Message {waiting.brother?.full_name.split(' ')[0]}
-              </button>
-            </span>
-          </p>
-        )}
       </aside>
     </div>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Roster: every brother in a class, grouped by what to do next
+// Progress: how many brothers are done, then every brother in a class by what to do next
 // ---------------------------------------------------------------------------
 
 const TO_BOOK_SHOWN = 6
 
-function Roster({
+function Progress({
   groups,
   free,
   bookingById,
-  onBack,
   onBook,
   onOpen,
   onReschedule,
@@ -378,7 +335,6 @@ function Roster({
   groups: ClassGroup[]
   free: Record<string, Free>
   bookingById: Map<string, Booking>
-  onBack: () => void
   onBook: (brotherId?: string) => void
   onOpen: (i: ProgressItem) => void
   onReschedule: (b: Booking) => void
@@ -391,6 +347,16 @@ function Roster({
   const group = groups.find((g) => g.cls.id === classId) ?? groups[0]
   if (!group) return <p className="muted">No brothers to show.</p>
 
+  const all = group.items
+  const count = (s: ProgressItem['status']) => all.filter((i) => i.status === s).length
+  const nDone = count('completed')
+  const nExempt = count('exempt')
+  const nPending = count('pending')
+  const nBooked = count('confirmed') + nPending
+  const nToBook = count('not_started')
+  const counted = all.length - nExempt
+  const locked = groups.find((g) => g.locked)
+
   const q = query.trim().toLowerCase()
   const match = (i: ProgressItem) => !q || i.brother.full_name.toLowerCase().includes(q)
   const when = (i: ProgressItem) => {
@@ -399,29 +365,38 @@ function Roster({
   }
   const byTime = (a: ProgressItem, b: ProgressItem) =>
     (when(a)?.slot?.start ?? '').localeCompare(when(b)?.slot?.start ?? '')
-  const booked = group.items.filter((i) => (i.status === 'confirmed' || i.status === 'pending') && match(i)).sort(byTime)
-  const allLoaded = group.items.filter((i) => i.status === 'not_started').every((i) => free[i.brother.id] !== undefined)
-  const toBook = group.items
+  const booked = all.filter((i) => (i.status === 'confirmed' || i.status === 'pending') && match(i)).sort(byTime)
+  const allLoaded = all.filter((i) => i.status === 'not_started').every((i) => free[i.brother.id] !== undefined)
+  const toBook = all
     .filter((i) => i.status === 'not_started' && match(i))
     .sort((a, b) => (allLoaded ? soon(free[a.brother.id]) - soon(free[b.brother.id]) : 0) || a.brother.full_name.localeCompare(b.brother.full_name))
-  const done = group.items.filter((i) => i.status === 'completed' && match(i)).sort((a, b) => byTime(b, a))
-  const exempt = group.items.filter((i) => i.status === 'exempt' && match(i))
+  const done = all.filter((i) => i.status === 'completed' && match(i)).sort((a, b) => byTime(b, a))
+  const exempt = all.filter((i) => i.status === 'exempt' && match(i))
   const shownToBook = more || q ? toBook : toBook.slice(0, TO_BOOK_SHOWN)
   const first = toBook[0]
 
   const row = (i: ProgressItem) => {
     const b = when(i)
     const name = i.brother.full_name
-    const short = callName(name, group.items)
-    const state =
-      i.status === 'completed' ? (
-        <span className="done-word">Done</span>
-      ) : (
-        <span className="state">
-          <i className={i.status === 'confirmed' ? 'confirmed' : i.status === 'pending' ? 'waiting' : i.status === 'exempt' ? 'exempt' : 'tobook'} />
-          {STATE_WORD[i.status]}
-        </span>
-      )
+    const short = callName(name, all)
+    const state = (
+      <span className="state">
+        <i
+          className={
+            i.status === 'completed'
+              ? 'done'
+              : i.status === 'confirmed'
+                ? 'confirmed'
+                : i.status === 'pending'
+                  ? 'waiting'
+                  : i.status === 'exempt'
+                    ? 'exempt'
+                    : 'tobook'
+          }
+        />
+        {STATE_WORD[i.status]}
+      </span>
+    )
     const detail =
       i.status === 'not_started'
         ? freeText(free[i.brother.id])
@@ -467,9 +442,51 @@ function Roster({
   }
 
   return (
-    <div className="roster">
-      <div className="head-row">
-        <h1 className="sm">{group.cls.name}</h1>
+    <div className="roster progress">
+      <h1 className="m">
+        {nDone} of {counted}
+        <br />
+        <em>brothers done.</em>
+      </h1>
+      <p className="lede" style={{ marginTop: 16 }}>
+        {group.cls.name}
+        {group === activeGroup(groups) ? ', the class you interview now.' : '.'}
+        {nExempt > 0 && ` ${plural(nExempt, 'brother is', 'brothers are')} exempt and not counted.`}
+        {locked && ` ${locked.cls.name} opens when every ${groups[0].cls.name} brother is done or exempt.`}
+      </p>
+
+      <Stats
+        items={[
+          { tone: 'done', n: nDone, label: 'Done' },
+          { tone: 'booked', n: nBooked, label: 'Booked', sub: nPending ? `incl. ${nPending} waiting for a reply` : undefined },
+          { tone: 'todo', n: nToBook, label: 'Still to book' },
+          ...(nExempt ? [{ tone: 'exempt' as const, n: nExempt, label: 'Exempt' }] : []),
+        ]}
+        bar={[nDone, nBooked, nToBook]}
+        barLabel={`${nDone} done, ${nBooked} booked, ${nToBook} still to book`}
+      />
+
+      <div className="tools">
+        {groups.length > 1 && (
+          <div className="tabs" role="tablist">
+            {groups.map((g) => (
+              <button
+                key={g.cls.id}
+                type="button"
+                role="tab"
+                className="tab"
+                aria-selected={g.cls.id === group.cls.id}
+                disabled={g.locked}
+                onClick={() => {
+                  setClassId(g.cls.id)
+                  setMore(false)
+                }}
+              >
+                {g.locked ? `${g.cls.name}, locked` : g.cls.name}
+              </button>
+            ))}
+          </div>
+        )}
         <input
           className="search"
           type="search"
@@ -479,38 +496,22 @@ function Roster({
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      <div className="tabs" role="tablist">
-        {groups.map((g) => (
-          <button
-            key={g.cls.id}
-            type="button"
-            role="tab"
-            className="tab"
-            aria-selected={g.cls.id === group.cls.id}
-            disabled={g.locked}
-            onClick={() => {
-              setClassId(g.cls.id)
-              setMore(false)
-            }}
-          >
-            {g.locked
-              ? `${g.cls.name}, locked until ${groups[0].cls.name} is done`
-              : `${g.cls.name} ${g.finished} of ${g.items.length} done`}
-          </button>
-        ))}
-      </div>
 
       {booked.length > 0 && (
-        <>
-          <p className="caps group-head">Booked</p>
+        <section className="sec">
+          <h2>
+            Booked<span className="cnt">{booked.length}</span>
+          </h2>
           <div className="list">{booked.map(row)}</div>
-        </>
+        </section>
       )}
       {toBook.length > 0 && (
-        <>
-          <p className="caps group-head">To book, {toBook.length}</p>
+        <section className="sec">
+          <h2>
+            Still to book<span className="cnt">{toBook.length}</span>
+          </h2>
           <div className="list">{shownToBook.map(row)}</div>
-        </>
+        </section>
       )}
       {booked.length + toBook.length === 0 && done.length + exempt.length === 0 && <div className="empty">No one matches.</div>}
 
@@ -533,11 +534,6 @@ function Roster({
       </p>
       {(showDone || q) && done.length > 0 && <div className="list">{done.map(row)}</div>}
       {(showDone || q) && exempt.length > 0 && <div className="list">{exempt.map(row)}</div>}
-      <p style={{ marginTop: 28 }}>
-        <button type="button" className="link" onClick={onBack}>
-          Back to home
-        </button>
-      </p>
     </div>
   )
 }

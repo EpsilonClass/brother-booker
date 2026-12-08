@@ -154,7 +154,8 @@ function build(role: MemberRole): Store {
   const pledges = Array.from({ length: Math.max(12, roster.Epsilon?.length ?? 0) }, () => person(5, 'pledge'))
   brothers[0].is_admin = true
   const people = [...brothers, ...pledges]
-  const me = role === 'pledge' ? pledges[0] : brothers[17]
+  // The brother view is a Delta brother (the class directly above the Epsilon pledges).
+  const me = role === 'pledge' ? pledges[0] : brothers.filter((b) => b.class_id === 4)[3]
 
   // Availability: a few evening or afternoon blocks per brother over the next two weeks.
   const blocks: Store['blocks'] = []
@@ -355,6 +356,13 @@ export const demoApi: Api = {
     const p = db().people.find((x) => x.id === pid)
     return p ? wait(p) : fail('Member not found')
   },
+
+  profiles: (q) =>
+    wait(
+      db()
+        .people.filter((p) => p.active && (!q.role || p.role === q.role) && (q.class_id === undefined || p.class_id === q.class_id))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    ),
 
   progress: (pledgeId) => {
     const s = db()

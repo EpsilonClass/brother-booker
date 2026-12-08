@@ -1,27 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useAsync, useMedia, useNow, useStatus } from '../app/hooks'
+import { useMemo, useState } from 'react'
+import { useAsync, useNow, useStatus } from '../app/hooks'
 import { api } from '../lib/api'
-import type { AvailabilityBlock, Booking, PledgeClass, Profile, TimeRange } from '../lib/types'
-import {
-  DAY,
-  HOUR,
-  MINUTE,
-  addDays,
-  formatClock,
-  formatDay,
-  formatDayNum,
-  formatDuration,
-  formatShortDay,
-  formatSpan,
-  formatTime,
-  overlaps,
-  startOfWeek,
-} from '../lib/time'
+import type { Booking, PledgeClass, Profile } from '../lib/types'
+import { addDays, formatDay, formatDayNum, formatRelative, formatTime, overlaps, startOfWeek } from '../lib/time'
 import { Button } from '../ui/controls'
-import { ChevronIcon } from '../ui/icons'
-import { useTooltip } from '../ui/useTooltip'
+import { FreeTime } from './FreeTime'
+import type { Tab } from './Home'
 import { ScheduleDialog } from './ScheduleDialog'
-import { ConfirmDialog, WeekGrid } from './shared'
+import { ConfirmDialog, Stats } from './shared'
+import { hoursText, weekFreeMs } from './util'
 
 type DialogState =
   | { kind: 'reschedule'; booking: Booking }
@@ -37,30 +24,33 @@ const firstName = (p: { full_name: string } | null | undefined) => p?.full_name.
 
 export function BrotherHome({
   me,
+  classes,
+  tab,
+  onTab,
   onMessage,
 }: {
   me: Profile
   classes: PledgeClass[]
+  tab: Tab
+  onTab: (t: Tab) => void
   onMessage: (userId: string) => void
 }) {
   const status = useStatus()
   const bookings = useAsync(() => api.bookings(), [me.id])
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [editing, setEditing] = useState(false)
-  const [showDone, setShowDone] = useState(false)
 
   const now = useNow(30_000)
   const all = useMemo(() => bookings.data ?? [], [bookings.data])
   const requests = all.filter((b) => b.status === 'pending' && endMs(b) > now).sort((a, b) => startMs(a) - startMs(b))
-  const upcoming = all.filter((b) => b.status === 'confirmed').sort((a, b) => startMs(a) - startMs(b))
-  const completed = all.filter((b) => b.status === 'completed').sort((a, b) => startMs(b) - startMs(a))
+  const upcoming = all.filter((b) => b.status === 'confirmed' && endMs(b) > now).sort((a, b) => startMs(a) - startMs(b))
 
-  // Free time for the next two weeks: drives the week summary and the "Outside your free time" flag.
+  // Free time for the next three weeks: drives the "Outside your free time" flag and the home summary.
   const weekStart = startOfWeek(new Date(now))
   const avail = useAsync(
-    // Three weeks: pledges can book up to 14 days ahead, from any day of this week.
+    // Pledges can book up to 14 days ahead, from any day of this week.
     () => api.myAvailability(weekStart.toISOString(), addDays(weekStart, 21).toISOString()),
-    [weekStart.getTime(), bookings.data],
+    // Re-read whenever bookings change or the Free time tab is left.
+    [weekStart.getTime(), bookings.data, tab],
   )
   const blocks = useMemo(() => avail.data ?? [], [avail.data])
 
@@ -83,169 +73,191 @@ export function BrotherHome({
     return null
   }
 
-  const weekEnd = addDays(weekStart, 7)
-  const clip = (r: TimeRange) =>
-    Math.max(0, Math.min(ms(r.end), weekEnd.getTime()) - Math.max(ms(r.start), weekStart.getTime(), now))
-  const freeMs = blocks.reduce((t, k) => t + clip(k.period), 0)
+  const freeMs = weekFreeMs(blocks, weekStart)
   const noFreeTime = avail.data !== null && !blocks.some((k) => ms(k.period.end) > now)
-  const days = Array.from({ length: 7 }, (_, d) => addDays(weekStart, d))
 
-  if (editing) {
-    return (
-      <main className="page">
-        <FreeTimeEditor
-          bookings={all}
-          now={now}
-          onBack={() => {
-            setEditing(false)
-            avail.reload()
-          }}
-        />
-      </main>
-    )
+  // Which pledges interview this brother: the class directly below, plus anyone who has booked.
+  const myClass = classes.find((c) => c.id === me.class_id)
+  const below = myClass ? classes.find((c) => c.seq === myClass.seq + 1) : undefined
+  const pledges = useAsync(() => (below ? api.profiles({ role: 'pledge', class_id: below.id }) : Promise.resolve([])), [below?.id])
+  const roster = useMemo(() => {
+    const rank: Record<string, number> = { completed: 3, confirmed: 2, pending: 1 }
+    const byPledge = new Map<string, { name: string; best: Booking | null }>()
+    for (const p of pledges.data ?? []) byPledge.set(p.id, { name: p.full_name, best: null })
+    for (const b of all) {
+      if (!(b.status in rank)) continue
+      const cur = byPledge.get(b.pledge_id) ?? { name: b.pledge?.full_name ?? 'Unknown', best: null }
+      if (!cur.best || rank[b.status] > rank[cur.best.status]) cur.best = b
+      byPledge.set(b.pledge_id, cur)
+    }
+    return [...byPledge.entries()].map(([id, v]) => ({ id, ...v }))
+  }, [pledges.data, all])
+
+  const loading = bookings.data === null || (pledges.data === null && !pledges.error)
+  const progress = {
+    done: roster.filter((r) => r.best?.status === 'completed').length,
+    coming: roster.filter((r) => r.best?.status === 'confirmed').length,
+    waiting: roster.filter((r) => r.best?.status === 'pending').length,
+    notYet: roster.filter((r) => !r.best).length,
+    total: roster.length,
   }
 
   return (
     <>
       <main className="page">
-        <div className="split">
-          <section>
-            <h1>
-              {requests.length === 0 && noFreeTime ? (
-                <>
-                  Add your
-                  <br />
-                  <em>free time.</em>
-                </>
-              ) : requests.length === 0 ? (
-                <>
-                  No requests
-                  <br />
-                  <em>to answer.</em>
-                </>
-              ) : (
-                <>
-                  {requests.length} {requests.length === 1 ? 'request' : 'requests'}
-                  <br />
-                  <em>to answer.</em>
-                </>
+        {bookings.error ? (
+          <div className="error-text">{bookings.error}</div>
+        ) : loading ? (
+          <p className="muted">Loading...</p>
+        ) : tab === 'free' ? (
+          <FreeTime bookings={all} now={now} />
+        ) : tab === 'progress' ? (
+          <BrotherProgress
+            roster={roster}
+            progress={progress}
+            className={below?.name}
+            now={now}
+            onTab={onTab}
+            onMessage={onMessage}
+            onComplete={complete}
+            onReschedule={(b) => setDialog({ kind: 'reschedule', booking: b })}
+            onCancel={(b) => setDialog({ kind: 'cancel', booking: b })}
+          />
+        ) : (
+          <div className="split">
+            <section>
+              <h1>
+                {requests.length === 0 && noFreeTime ? (
+                  <>
+                    Nothing to
+                    <br />
+                    <em>answer yet.</em>
+                  </>
+                ) : requests.length === 0 ? (
+                  <>
+                    No requests
+                    <br />
+                    <em>right now.</em>
+                  </>
+                ) : (
+                  <>
+                    {requests.length} {requests.length === 1 ? 'request' : 'requests'}
+                    <br />
+                    <em>to answer.</em>
+                  </>
+                )}
+              </h1>
+              <p className="lede" style={{ marginTop: 18 }}>
+                {requests.length === 0 && noFreeTime
+                  ? "Pledges can only book you inside your free time, and you haven't added any. Add some so they can ask."
+                  : requests.length === 0
+                    ? "When a pledge asks for a time, it shows up here. You'll get an email too."
+                    : 'Confirming books the time and emails the pledge.'}
+              </p>
+              {requests.length === 0 && noFreeTime && (
+                <Button primary style={{ marginTop: 28 }} onClick={() => onTab('free')}>
+                  Add free time
+                </Button>
               )}
-            </h1>
-            <p className="lede" style={{ marginTop: 22 }}>
-              {requests.length === 0 && noFreeTime
-                ? 'Pledges can only book you when you have free time set.'
-                : 'Confirming books the time and emails the pledge.'}
-            </p>
-            {requests.length === 0 && noFreeTime && (
-              <Button primary style={{ marginTop: 28 }} onClick={() => setEditing(true)}>
-                Add free time
-              </Button>
-            )}
 
-            <div className="list" style={{ marginTop: 36 }}>
-              {requests.map((b) => {
-                const flag = flagFor(b)
-                const name = b.pledge?.full_name ?? 'Unknown'
-                return (
-                  <div className="item stacked" key={b.id}>
-                    <div>
-                      <b style={{ fontWeight: 600, fontSize: 19, display: 'block' }}>{name}</b>
-                      <span className="sub">
-                        {b.slot && `${formatDayNum(b.slot.start)} · ${formatTime(b.slot.start)}`} · {b.location}
-                      </span>
-                      {flag && <div className="flag">{flag}</div>}
-                    </div>
-                    <div className="acts">
-                      <Button primary onClick={() => confirm(b)} aria-label={`Confirm ${name}`}>
-                        Confirm {firstName(b.pledge)}
-                      </Button>
-                      <Button onClick={() => setDialog({ kind: 'decline', booking: b })} aria-label={`Decline ${name}`}>
-                        Decline
-                      </Button>
-                      <button type="button" className="link" onClick={() => onMessage(b.pledge_id)}>
-                        Message
-                      </button>
-                    </div>
+              {requests.length > 0 && (
+                <div className="list roomy" style={{ marginTop: 24 }}>
+                  {requests.map((b) => {
+                    const flag = flagFor(b)
+                    const name = b.pledge?.full_name ?? 'Unknown'
+                    return (
+                      <div className="item stacked" key={b.id}>
+                        <div>
+                          <b className="big-name">{name}</b>
+                          <span className="sub">
+                            {b.slot && `${formatDayNum(b.slot.start)} · ${formatTime(b.slot.start)}`} · {b.location}
+                          </span>
+                          {flag && <div className="flag">{flag}</div>}
+                        </div>
+                        <div className="acts">
+                          <Button primary onClick={() => confirm(b)} aria-label={`Confirm ${name}`}>
+                            Confirm
+                          </Button>
+                          <Button onClick={() => setDialog({ kind: 'decline', booking: b })} aria-label={`Decline ${name}`}>
+                            Decline
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {requests.length === 0 && progress.total > 0 && (
+                <div className="summary-line">
+                  <b>
+                    {progress.done} of {progress.total} pledges are done.
+                  </b>
+                  <p className="small">
+                    {progress.coming} coming up
+                    {progress.notYet ? `, ${progress.notYet} ${progress.notYet === 1 ? "hasn't" : "haven't"} asked yet` : ''}.{' '}
+                    <button type="button" className="link" onClick={() => onTab('progress')}>
+                      See Progress
+                    </button>
+                  </p>
+                </div>
+              )}
+            </section>
+
+            <aside>
+              {upcoming[0]?.slot ? (
+                <div className="hero">
+                  <span className="when">Your next interview, {formatRelative(upcoming[0].slot.start, now)}</span>
+                  <div className="time">
+                    {formatDayNum(upcoming[0].slot.start)}
+                    <br />
+                    {formatTime(upcoming[0].slot.start)}
                   </div>
-                )
-              })}
-            </div>
-          </section>
-
-          <aside>
-            <h2>Upcoming</h2>
-            <div className="list" style={{ marginTop: 6 }}>
-              {upcoming.length === 0 && <div className="empty">No interviews scheduled.</div>}
-              {upcoming.map((b) => (
-                <div className="item stacked" key={b.id}>
-                  <div>
-                    <b style={{ fontWeight: 600, display: 'block' }}>{b.pledge?.full_name ?? 'Unknown'}</b>
-                    <span className="sub">
-                      {b.slot && `${formatDayNum(b.slot.start)} · ${formatTime(b.slot.start)}`} · {b.location}
-                    </span>
-                    <div className="acts" style={{ marginTop: 8, gap: 20 }}>
-                      {startMs(b) <= now && (
-                        <button type="button" className="link" onClick={() => complete(b)}>
-                          Mark done
-                        </button>
-                      )}
-                      <button type="button" className="link" onClick={() => onMessage(b.pledge_id)}>
-                        Message
+                  <p>
+                    {upcoming[0].pledge?.full_name}
+                    <br />
+                    {upcoming[0].location}
+                  </p>
+                  <div className="acts">
+                    <Button size="small" onClick={() => onMessage(upcoming[0].pledge_id)}>
+                      Message {firstName(upcoming[0].pledge)}
+                    </Button>
+                    {startMs(upcoming[0]) <= now ? (
+                      <Button size="small" onClick={() => complete(upcoming[0])}>
+                        Mark done
+                      </Button>
+                    ) : (
+                      <Button size="small" onClick={() => setDialog({ kind: 'reschedule', booking: upcoming[0] })}>
+                        Reschedule
+                      </Button>
+                    )}
+                    {startMs(upcoming[0]) > now && (
+                      <button type="button" className="link" onClick={() => setDialog({ kind: 'cancel', booking: upcoming[0] })}>
+                        Cancel interview
                       </button>
-                      {startMs(b) > now && (
-                        <>
-                          <button type="button" className="link" onClick={() => setDialog({ kind: 'reschedule', booking: b })}>
-                            Reschedule
-                          </button>
-                          <button type="button" className="link" onClick={() => setDialog({ kind: 'cancel', booking: b })}>
-                            Cancel
-                          </button>
-                        </>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </div>
-              ))}
-            </div>
-            {completed.length > 0 && (
-              <p className="small" style={{ marginTop: 14 }}>
-                <button type="button" className="link" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
-                  {showDone ? 'Hide' : 'Show'} {completed.length} done
-                </button>
-              </p>
-            )}
-            {showDone && (
-              <div className="list">
-                {completed.map((b) => (
-                  <div className="item done" key={b.id}>
-                    <div>
-                      <span className="who-name plain">{b.pledge?.full_name ?? 'Unknown'}</span>
-                      <div className="sub">{b.slot && formatDayNum(b.slot.start)} · {b.location}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="section">
-              <h2>Your free time</h2>
-              <div className="week-summary" role="img" aria-label={`${formatDuration(freeMs)} open this week`}>
-                {days.map((d) => (
-                  <span key={d.getTime()}>
-                    <i className={blocks.some((k) => ms(k.period.start) < d.getTime() + DAY && ms(k.period.end) > d.getTime()) ? 'f' : ''} />
-                    {d.toLocaleDateString('en-US', { weekday: 'narrow' })}
-                  </span>
-                ))}
-              </div>
-              <p className="small">
-                {formatDuration(freeMs)} open this week ·{' '}
-                <button type="button" className="link" onClick={() => setEditing(true)}>
-                  Edit free time
-                </button>
-              </p>
-            </div>
-          </aside>
-        </div>
+              ) : (
+                <div className="hero empty">
+                  <h2>No interview booked yet.</h2>
+                  <p style={{ marginTop: 8 }}>Confirmed interviews show up here.</p>
+                </div>
+              )}
+              {!noFreeTime && (
+                <div className="mini">
+                  <b>{hoursText(freeMs)} free this week</b>
+                  <p className="small">
+                    Pledges can only book inside these times.{' '}
+                    <button type="button" className="link" onClick={() => onTab('free')}>
+                      Edit free time
+                    </button>
+                  </p>
+                </div>
+              )}
+            </aside>
+          </div>
+        )}
       </main>
 
       {dialog?.kind === 'reschedule' && (
@@ -280,247 +292,194 @@ export function BrotherHome({
 }
 
 // ---------------------------------------------------------------------------
-// Free-time editor. Free time is set per date (not a weekly repeat).
-// Desktop: drag down a day to add or remove free time. Phone: tap a half hour.
+// Progress: how many pledges have interviewed you, and who is left
 // ---------------------------------------------------------------------------
 
-const FIRST_HOUR = 8
-const ROWS = (24 - FIRST_HOUR) * 2
-const SLOT = 30 * MINUTE
+const SHOWN_DONE = 3
 
-interface Paint {
-  day: number
-  from: number
-  to: number
-  mode: 'add' | 'remove'
-}
+function BrotherProgress({
+  roster,
+  progress,
+  className,
+  now,
+  onTab,
+  onMessage,
+  onComplete,
+  onReschedule,
+  onCancel,
+}: {
+  roster: { id: string; name: string; best: Booking | null }[]
+  progress: { done: number; coming: number; waiting: number; notYet: number; total: number }
+  className: string | undefined
+  now: number
+  onTab: (t: Tab) => void
+  onMessage: (userId: string) => void
+  onComplete: (b: Booking) => void
+  onReschedule: (b: Booking) => void
+  onCancel: (b: Booking) => void
+}) {
+  const [showAllDone, setShowAllDone] = useState(false)
+  const withStatus = (s: Booking['status']) =>
+    roster.filter((r) => r.best?.status === s).sort((a, b) => startMs(a.best!) - startMs(b.best!))
+  const coming = withStatus('confirmed')
+  const waiting = withStatus('pending')
+  const done = withStatus('completed').reverse()
+  const notYet = roster.filter((r) => !r.best).sort((a, b) => a.name.localeCompare(b.name))
+  const shownDone = showAllDone ? done : done.slice(0, SHOWN_DONE)
 
-function FreeTimeEditor({ bookings, now, onBack }: { bookings: Booking[]; now: number; onBack: () => void }) {
-  const status = useStatus()
-  const tip = useTooltip()
-  const phone = useMedia('(max-width: 720px)')
-  // The list view works with a keyboard or a screen reader, so it is offered at every width.
-  const [listView, setListView] = useState(false)
-  const narrow = phone || listView
-  const [weekOffset, setWeekOffset] = useState(0)
-  const thisWeek = startOfWeek(new Date(now)).getTime()
-  const weekStart = useMemo(() => addDays(new Date(thisWeek), weekOffset * 7), [thisWeek, weekOffset])
-  const weekEnd = addDays(weekStart, 7)
-  const avail = useAsync(() => api.myAvailability(weekStart.toISOString(), weekEnd.toISOString()), [weekStart.getTime()])
-  const blocks = useMemo(() => avail.data ?? [], [avail.data])
-  const [paint, setPaint] = useState<Paint | null>(null)
-  const [dayIdx, setDayIdx] = useState(() => (weekOffset === 0 ? (new Date(now).getDay() + 6) % 7 : 0))
-
-  const slotAt = (day: number, row: number): TimeRange => {
-    const s = addDays(weekStart, day).getTime() + FIRST_HOUR * HOUR + row * SLOT
-    return { start: new Date(s).toISOString(), end: new Date(s + SLOT).toISOString() }
-  }
-  const blockAt = (r: TimeRange) => blocks.find((b) => b.period.start <= r.start && b.period.end >= r.end)
-  const bookingAt = (r: TimeRange) => bookings.find((b) => isOpen(b) && b.slot && overlaps(b.slot, r))
-
-  async function change(mode: 'add' | 'remove', from: number, to: number) {
-    let s = from
-    const e = to
-    // Never write into the past.
-    s = Math.max(s, Math.ceil(Date.now() / SLOT) * SLOT)
-    if (s >= e) return
-    const range = { start: new Date(s).toISOString(), end: new Date(e).toISOString() }
-    const label = `${formatDay(range.start)}, ${formatSpan(range)}`
-    if (mode === 'remove' && bookings.some((b) => isOpen(b) && b.slot && overlaps(b.slot, range))) {
-      status.say('Cancel or move the interview first to remove this free time')
-      return
-    }
-    await status.run(
-      mode === 'add' ? 'Adding free time' : 'Removing free time',
-      async () => {
-        // Read the current blocks first: the list on screen may be a moment behind the last tap.
-        const current = await api.myAvailability(weekStart.toISOString(), weekEnd.toISOString())
-        return mode === 'add' ? addRange(current, s, e) : removeRange(current, s, e)
-      },
-      mode === 'add' ? `Free ${label}` : `Removed ${label}`,
+  if (roster.length === 0) {
+    return (
+      <div className="roster progress">
+        <h1 className="m">
+          No pledges
+          <br />
+          <em>yet.</em>
+        </h1>
+        <p className="lede" style={{ marginTop: 16 }}>
+          Pledges who interview you will show up here.
+        </p>
+      </div>
     )
-    avail.reload()
   }
-  const apply = (p: Paint) => {
-    const lo = Math.min(p.from, p.to)
-    const hi = Math.max(p.from, p.to)
-    return change(p.mode, ms(slotAt(p.day, lo).start), ms(slotAt(p.day, hi).end))
-  }
-
-  // Finish a drag anywhere on the page.
-  useEffect(() => {
-    if (!paint) return
-    const up = () => {
-      setPaint(null)
-      void apply(paint)
-    }
-    window.addEventListener('mouseup', up)
-    return () => window.removeEventListener('mouseup', up)
-  })
-
-  const inPaint = (day: number, row: number) =>
-    paint && paint.day === day && row >= Math.min(paint.from, paint.to) && row <= Math.max(paint.from, paint.to)
-
-  const clip = (r: TimeRange) =>
-    Math.max(0, Math.min(ms(r.end), weekEnd.getTime()) - Math.max(ms(r.start), weekStart.getTime()))
-  const freeMs = blocks.reduce((t, b) => t + clip(b.period), 0)
-
-  const label = weekOffset === 0 ? 'This week' : `${formatShortDay(weekStart)} - ${formatShortDay(addDays(weekStart, 6))}`
-  const days = Array.from({ length: 7 }, (_, d) => addDays(weekStart, d))
 
   return (
-    <div onMouseLeave={tip.hide}>
-      <div className="head-row">
-        <h1 className="sm">Your free time</h1>
-        <span className="small" style={{ marginLeft: 'auto' }}>
-          {formatDuration(freeMs)} this week
-        </span>
-        <Button primary onClick={onBack}>
-          Done
-        </Button>
-      </div>
-      <p className="lede" style={{ marginTop: 12 }}>
-        {narrow
-          ? 'Select a half hour to mark it free. Select it again to remove it.'
-          : "Click or drag down a day to mark when you're free. Drag over free time to remove it."}{' '}
-        Free time is set for each date.{' '}
-        {!phone && (
-          <button type="button" className="link" onClick={() => setListView((v) => !v)}>
-            {listView ? 'Use the week grid' : 'Use the list instead'}
-          </button>
-        )}
+    <div className="roster progress">
+      <h1 className="m">
+        {progress.done} of {progress.total}
+        <br />
+        <em>pledges done.</em>
+      </h1>
+      <p className="lede" style={{ marginTop: 16 }}>
+        {className ? `${className}, the pledges who interview you.` : 'The pledges who interview you.'}
       </p>
 
-      <div className="row" style={{ margin: '24px 0 16px' }}>
-        <Button ghost size="small" disabled={weekOffset <= 0} onClick={() => setWeekOffset((n) => n - 1)} aria-label="Previous week">
-          <ChevronIcon dir="left" />
-        </Button>
-        <span style={{ minWidth: 130, textAlign: 'center', fontWeight: 600 }}>{label}</span>
-        <Button ghost size="small" disabled={weekOffset >= 5} onClick={() => setWeekOffset((n) => n + 1)} aria-label="Next week">
-          <ChevronIcon dir="right" />
-        </Button>
-        {weekOffset !== 0 && (
-          <Button ghost size="small" onClick={() => setWeekOffset(0)}>
-            Today
-          </Button>
-        )}
-      </div>
+      <Stats
+        items={[
+          { tone: 'done', n: progress.done, label: 'Done' },
+          { tone: 'booked', n: progress.coming, label: 'Coming up' },
+          { tone: 'waiting', n: progress.waiting, label: 'Waiting for you', sub: progress.waiting ? 'Answer on Home' : undefined },
+          { tone: 'todo', n: progress.notYet, label: "Haven't asked yet" },
+        ]}
+        bar={[progress.done, progress.coming, progress.waiting, progress.notYet]}
+        barLabel={`${progress.done} done, ${progress.coming} coming up, ${progress.waiting} waiting for you, ${progress.notYet} haven't asked yet`}
+      />
 
-      {narrow ? (
-        <div className="daylist">
-          <div className="daystrip" role="group" aria-label="Day">
-            {days.map((d, i) => (
-              <button key={d.getTime()} type="button" aria-pressed={i === dayIdx} onClick={() => setDayIdx(i)}>
-                {d.toLocaleDateString('en-US', { weekday: 'short' })}
-                <b>{d.getDate()}</b>
-              </button>
+      {waiting.length > 0 && (
+        <section className="sec">
+          <h2>
+            Waiting for you<span className="cnt">{waiting.length}</span>
+          </h2>
+          <div className="list">
+            {waiting.map((r) => (
+              <div className="item plain-row" key={r.id}>
+                <b className="nm">{r.name}</b>
+                <span className="sub">
+                  {r.best!.slot && `${formatDayNum(r.best!.slot.start)} · ${formatTime(r.best!.slot.start)}`}
+                </span>
+                <div className="acts links">
+                  <button type="button" className="link" onClick={() => onTab('home')}>
+                    Answer
+                  </button>
+                  <button type="button" className="link" onClick={() => onMessage(r.id)}>
+                    Message
+                  </button>
+                </div>
+              </div>
             ))}
           </div>
-          {Array.from({ length: ROWS }, (_, row) => {
-            const r = slotAt(dayIdx, row)
-            const past = ms(r.end) <= now
-            const booking = bookingAt(r)
-            const free = !!blockAt(r)
-            const text = booking
-              ? `${booking.status === 'confirmed' ? 'Interview' : 'Request'}: ${booking.pledge?.full_name}`
-              : free
-                ? 'Free'
-                : ''
-            return (
-              <div className="slot-row" key={row}>
-                <span className="time">{formatTime(r.start)}</span>
-                <button
-                  type="button"
-                  className={`cell ${booking ? (booking.status === 'confirmed' ? 'booked' : 'requested') : free ? 'free' : ''}`}
-                  disabled={past || !!booking || status.busy}
-                  aria-pressed={free}
-                  aria-label={`${formatTime(r.start)}, ${text || 'not free'}`}
-                  onClick={() => void change(free ? 'remove' : 'add', ms(r.start), ms(r.end))}
-                >
-                  {text}
-                </button>
-              </div>
-            )
-          })}
-        </div>
-      ) : (
-        <>
-          <WeekGrid
-            days={days}
-            rows={ROWS}
-            firstMinute={FIRST_HOUR * 60}
-            stepMin={30}
-            today={new Date(now).toDateString()}
-            cell={(day, row) => {
-              const r = slotAt(day, row)
-              const isPast = ms(r.end) <= now
-              const booking = bookingAt(r)
-              const free = !!blockAt(r)
-              const painting = inPaint(day, row)
-              const state = painting
-                ? paint!.mode === 'add'
-                  ? 'free'
-                  : ''
-                : booking
-                  ? booking.status === 'confirmed'
-                    ? 'booked'
-                    : 'requested'
-                  : free
-                    ? 'free'
-                    : ''
-              const text = booking
-                ? `${formatClock(r.start)}  ${booking.status === 'confirmed' ? 'Interview' : 'Request'}: ${booking.pledge?.full_name}`
-                : `${formatClock(r.start)}  ${free ? 'Free' : 'Not free'}`
-              return {
-                className: `${state} ${isPast ? 'past' : 'clickable'}`,
-                onMouseDown: (e) => {
-                  if (isPast || booking || e.button !== 0) return
-                  e.preventDefault()
-                  setPaint({ day, from: row, to: row, mode: free ? 'remove' : 'add' })
-                },
-                onMouseEnter: () => paint && paint.day === day && !isPast && !booking && setPaint({ ...paint, to: row }),
-                ...tip.bind(`${formatDay(r.start)}\n${text}`),
-              }
-            }}
-          />
-          <p className="small" style={{ marginTop: 16 }}>
-            Light blue is free time. Mid blue is a request waiting for your answer. Dark blue is a confirmed interview. Hover a
-            block for the details.
-          </p>
-        </>
+        </section>
       )}
-      {tip.node}
+
+      {coming.length > 0 && (
+        <section className="sec">
+          <h2>
+            Coming up<span className="cnt">{coming.length}</span>
+          </h2>
+          <div className="list">
+            {coming.map((r) => {
+              const b = r.best!
+              const started = startMs(b) <= now
+              return (
+                <div className="item plain-row" key={r.id}>
+                  <b className="nm">{r.name}</b>
+                  <span className="sub">
+                    {b.slot && `${formatDayNum(b.slot.start)} · ${formatTime(b.slot.start)}`} · {b.location}
+                  </span>
+                  <div className="acts links">
+                    {started && (
+                      <button type="button" className="link" onClick={() => onComplete(b)}>
+                        Mark done
+                      </button>
+                    )}
+                    <button type="button" className="link" onClick={() => onMessage(r.id)}>
+                      Message
+                    </button>
+                    {!started && (
+                      <>
+                        <button type="button" className="link" onClick={() => onReschedule(b)}>
+                          Reschedule
+                        </button>
+                        <button type="button" className="link" onClick={() => onCancel(b)}>
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {done.length > 0 && (
+        <section className="sec">
+          <h2>
+            Done<span className="cnt">{done.length}</span>
+          </h2>
+          <div className="list">
+            {shownDone.map((r) => (
+              <div className="item plain-row" key={r.id}>
+                <b className="nm">{r.name}</b>
+                <span className="state">
+                  <i className="done" />
+                  Done
+                </span>
+                <span className="sub">{r.best!.slot && formatDayNum(r.best!.slot.start)}</span>
+              </div>
+            ))}
+          </div>
+          {done.length > SHOWN_DONE && (
+            <button type="button" className="link" style={{ marginTop: 14 }} aria-expanded={showAllDone} onClick={() => setShowAllDone((v) => !v)}>
+              {showAllDone ? 'Show fewer' : `Show ${done.length - SHOWN_DONE} more done`}
+            </button>
+          )}
+        </section>
+      )}
+
+      {notYet.length > 0 && (
+        <section className="sec">
+          <h2>
+            {notYet.length === 1 ? "Hasn't" : "Haven't"} asked yet<span className="cnt">{notYet.length}</span>
+          </h2>
+          <div className="list">
+            {notYet.map((r) => (
+              <div className="item plain-row" key={r.id}>
+                <b className="nm">{r.name}</b>
+                <span className="state">
+                  <i className="tobook" />
+                  Not asked
+                </span>
+                <div className="acts links">
+                  <button type="button" className="link" onClick={() => onMessage(r.id)}>
+                    Message
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
-}
-
-/** Add [s, e), merging with any block it overlaps or touches (bookings must fit inside one block). */
-async function addRange(blocks: AvailabilityBlock[], s: number, e: number) {
-  const touching = blocks.filter((b) => ms(b.period.start) <= e && ms(b.period.end) >= s)
-  const start = Math.min(s, ...touching.map((b) => ms(b.period.start)))
-  const end = Math.max(e, ...touching.map((b) => ms(b.period.end)))
-  for (const b of touching) await api.deleteAvailability(b.id)
-  try {
-    await api.addAvailability(new Date(start).toISOString(), new Date(end).toISOString())
-  } catch (err) {
-    // Don't lose the free time that was already there.
-    for (const b of touching) await api.addAvailability(b.period.start, b.period.end).catch(() => undefined)
-    throw err
-  }
-}
-
-/** Remove [s, e), splitting any block it cuts through. */
-async function removeRange(blocks: AvailabilityBlock[], s: number, e: number) {
-  for (const b of blocks.filter((b) => ms(b.period.start) < e && ms(b.period.end) > s)) {
-    await api.deleteAvailability(b.id)
-    const bs = ms(b.period.start)
-    const be = ms(b.period.end)
-    try {
-      if (bs < s) await api.addAvailability(b.period.start, new Date(s).toISOString())
-      if (be > e) await api.addAvailability(new Date(e).toISOString(), b.period.end)
-    } catch (err) {
-      await api.addAvailability(b.period.start, b.period.end).catch(() => undefined)
-      throw err
-    }
-  }
 }

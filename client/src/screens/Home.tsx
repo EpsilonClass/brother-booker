@@ -6,11 +6,13 @@ import type { Profile } from '../lib/types'
 import { BrotherHome } from './BrotherHome'
 import { Messages } from './Messages'
 import { PledgeHome } from './PledgeHome'
-import { ProfileDialog, StatusLine, TopBar } from './shared'
+import { ProfileDialog, StatusLine, TopBar, type NavTab } from './shared'
 
 const CONVERSATIONS_POLL_MS = 5_000
 
-type View ={ kind: 'home' } | { kind: 'messages'; with?: string }
+/** One tab per place. Pledges: home, progress, messages. Brothers add free time. */
+export type Tab = 'home' | 'progress' | 'free'
+type View = { kind: 'tab'; tab: Tab } | { kind: 'messages'; with?: string }
 
 export function Home({
   me,
@@ -23,7 +25,7 @@ export function Home({
 }) {
   // No standing hint: the status line only reports what you just did. Demo mode is flagged in the top bar.
   const status = useStatusState('')
-  const [view, setView] = useState<View>({ kind: 'home' })
+  const [view, setView] = useState<View>({ kind: 'tab', tab: 'home' })
   const [profileOpen, setProfileOpen] = useState(false)
   const classes = useAsync(() => api.classes(), [])
   const convs = useAsync(() => api.conversations(), [])
@@ -37,7 +39,14 @@ export function Home({
     window.scrollTo(0, 0)
   }
   const onMessage = (userId: string) => go({ kind: 'messages', with: userId })
-  const props = { me, classes: classes.data ?? [], onMessage }
+  const tab = view.kind === 'tab' ? view.tab : 'home'
+  const props = { me, classes: classes.data ?? [], tab, onTab: (t: Tab) => go({ kind: 'tab', tab: t }), onMessage }
+  const tabs: NavTab[] = [
+    { id: 'home', label: 'Home' },
+    { id: 'progress', label: 'Progress' },
+    ...(me.role === 'brother' ? [{ id: 'free', label: 'Free time' }] : []),
+    { id: 'messages', label: 'Messages' },
+  ]
   // Pledge and brother homes need the class list (for the order rule), so wait for it.
   const classesReady = classes.data !== null
 
@@ -48,9 +57,9 @@ export function Home({
           me={me}
           unread={unread}
           demo={DEMO}
-          page={view.kind === 'messages' ? 'messages' : 'dashboard'}
-          onDashboard={() => go({ kind: 'home' })}
-          onMessages={() => go({ kind: 'messages' })}
+          tabs={tabs}
+          page={view.kind === 'messages' ? 'messages' : view.tab}
+          onNavigate={(id) => go(id === 'messages' ? { kind: 'messages' } : { kind: 'tab', tab: id as Tab })}
           onProfile={() => setProfileOpen(true)}
           onSignOut={onSignOut}
         />

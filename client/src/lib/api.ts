@@ -6,6 +6,7 @@ import type {
   BookingStatus,
   Conversation,
   ConversationSummary,
+  MemberRole,
   Message,
   MessagePage,
   NewBooking,
@@ -32,6 +33,8 @@ export interface Api {
   classes(): Promise<PledgeClass[]>
   progress(pledgeId: string): Promise<Progress>
   profile(id: string): Promise<Profile>
+  /** Active members, optionally only one role and class. */
+  profiles(query: { role?: MemberRole; class_id?: number }): Promise<Profile[]>
   bookings(query?: { status?: BookingStatus[]; from?: string; to?: string }): Promise<Booking[]>
   createBooking(body: NewBooking): Promise<Booking>
   confirmBooking(id: string): Promise<Booking>
@@ -84,6 +87,7 @@ const httpApi: Api = {
   classes: () => request('GET', '/classes'),
   progress: (id) => request('GET', `/profiles/${id}/progress`),
   profile: (id) => request('GET', `/profiles/${id}`),
+  profiles: (q) => request('GET', '/profiles' + qs({ role: q.role, class_id: q.class_id?.toString() })),
   bookings: (q = {}) => request('GET', '/bookings' + qs({ status: q.status?.join(','), from: q.from, to: q.to })),
   createBooking: (body) => request('POST', '/bookings', body),
   confirmBooking: (id) => request('POST', `/bookings/${id}/confirm`),
