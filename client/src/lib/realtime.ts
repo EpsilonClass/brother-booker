@@ -12,8 +12,6 @@ import type { ConversationRead, Message } from './types'
  *   user:<id>          every new message in any of my conversations (inbox)
  *   conversation:<id>  new messages and read receipts for one conversation
  *   online             Presence, one key per browser tab (see useOnlineMembers)
- *
- * In demo mode there is no Supabase client and every hook is a no-op.
  */
 
 /** `realtime.broadcast_changes` wraps the row like this. */
@@ -45,7 +43,7 @@ function usePrivateChannel(
   const joinRef = useLatest(onJoin)
 
   useEffect(() => {
-    if (!supabase || !topic) return
+    if (!topic) return
     const client = supabase
     let channel: RealtimeChannel | null = null
     let live = true

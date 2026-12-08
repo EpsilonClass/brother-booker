@@ -174,11 +174,6 @@ small {
 .topbar .who {
   color: var(--muted);
 }
-.demo-tag {
-  font-size: 15px;
-  color: var(--muted);
-  white-space: nowrap;
-}
 .navlink {
   padding: 6px 0;
   border: 0;
@@ -1362,10 +1357,6 @@ select.field {
   .topbar .who,
   .topbar .signout {
     display: none;
-  }
-  .topbar .demo-tag {
-    margin-left: auto;
-    font-size: 13px;
   }
   .brand {
     font-size: 18px;

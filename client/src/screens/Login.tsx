@@ -1,51 +1,49 @@
 import { useState, type FormEvent } from 'react'
-import { setDemoRole } from '../lib/demo'
-import { DEMO, supabase } from '../lib/supabase'
-import type { MemberRole } from '../lib/types'
+import { errorMessage } from '../lib/api'
+import { isChapterEmail, normalizeEmail, sendLoginCode, verifyLoginCode } from '../lib/auth'
 import { Button } from '../ui/controls'
 
 /**
  * Sign-in by emailed 6-digit code (passwords are refused by the access-token hook).
  * The roster hook rejects anyone who isn't on the KTP roster.
  */
-export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; notice?: string | null }) {
+export function Login({ notice }: { notice?: string | null }) {
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [step, setStep] = useState<'email' | 'code'>('email')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(notice ?? null)
 
-  const normalized = email.trim().toLowerCase()
-  const validEmail = /^[^@\s]+@northeastern\.edu$/.test(normalized)
+  const normalized = normalizeEmail(email)
+  const validEmail = isChapterEmail(email)
 
   async function sendCode(e: FormEvent) {
     e.preventDefault()
-    if (!supabase || !validEmail) return
+    if (!validEmail) return
     setBusy(true)
     setError(null)
-    const { error } = await supabase.auth.signInWithOtp({ email: normalized, options: { shouldCreateUser: true } })
-    setBusy(false)
-    if (error) {
-      setError(error.message)
-      return
+    try {
+      await sendLoginCode(normalized)
+      setStep('code')
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
     }
-    setStep('code')
   }
 
   async function verify(e: FormEvent) {
     e.preventDefault()
-    if (!supabase) return
     setBusy(true)
     setError(null)
-    const { error } = await supabase.auth.verifyOtp({ email: normalized, token: code.trim(), type: 'email' })
-    setBusy(false)
-    if (error) setError(error.message)
-    // On success App picks up the new session from onAuthStateChange.
-  }
-
-  function demo(role: MemberRole) {
-    setDemoRole(role)
-    onDemo(role)
+    try {
+      // On success App picks up the new session from onSessionChange.
+      await verifyLoginCode(normalized, code)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -57,19 +55,7 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
           <div className="card">
             {error && <div className="error-text">{error}</div>}
 
-            {DEMO ? (
-              <>
-                <p className="muted">Demo mode: sample data, nothing is saved.</p>
-                <div className="stack">
-                  <Button primary block onClick={() => demo('pledge')}>
-                    Continue as pledge
-                  </Button>
-                  <Button block onClick={() => demo('brother')}>
-                    Continue as brother
-                  </Button>
-                </div>
-              </>
-            ) : step === 'email' ? (
+            {step === 'email' ? (
               <form onSubmit={sendCode} className="stack" style={{ gap: 24 }}>
                 <div>
                   <label className="label" htmlFor="email">

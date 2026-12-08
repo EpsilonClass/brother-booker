@@ -1,7 +1,5 @@
 /**
  * Date helpers. Everything is shown in the browser's local time (the chapter is in Boston).
- * Interview times in demo mode are generated relative to "now", so they can look odd (1 AM)
- * if you open the demo at midnight; demo.ts keeps them between 10 AM and 8 PM.
  */
 
 export const MINUTE = 60_000

@@ -60,7 +60,7 @@ exclamation marks, emoji or apologies. Say the 0 and 1 case ("1 request to answe
 
 - **The server does not enforce the interview order.** `client/src/screens/order.ts` hides older classes and locks the second class
   until the first is done or exempt, but `POST /bookings` still accepts any brother and `GET /profiles/:id/progress` returns every
-  class. Add the rule to the database and the progress endpoint, then mirror it in `demo.ts`.
+  class. Add the rule to the database and the progress endpoint.
 - **"Free Tue 8 PM" costs one request per brother.** `nextFree.ts` calls `userAvailability` for each brother not yet booked. The
   server should return `next_free` on each progress item.
 - **Times show in the browser's time zone**, which is Eastern for the chapter. The booking page says which zone it is in.

@@ -7,16 +7,16 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-## Demo mode vs. real backend
+## Configuration
 
-With no Supabase env vars, the app runs in **demo mode**: sample data in memory
-(`src/lib/demo.ts`), and the sign-in screen offers "Pledge view" / "Brother view".
-Nothing is saved.
+The app needs a backend: copy `.env.example` to `.env.local` and fill in the Supabase
+URL and publishable key (the app refuses to start without them), then run the API
+(`cd ../server && npm run dev`, port 3000). Vite proxies `/api` to it in dev. For a
+production build where the API lives on another origin, set `VITE_API_URL` (for example
+`https://api.example.org/api`) and add the client's origin to the server's `CORS_ORIGINS`.
 
-To use the real backend, copy `.env.example` to `.env.local` and fill in the Supabase
-URL and publishable key, then run the API (`cd ../server && npm run dev`, port 3000).
-Vite proxies `/api` to it. Sign-in is by 6-digit emailed code; locally the code shows
-up in Mailpit at http://127.0.0.1:54324.
+Sign-in is by 6-digit emailed code; locally the code shows up in Mailpit at
+http://127.0.0.1:54324.
 
 ## Layout
 
@@ -24,7 +24,9 @@ up in Mailpit at http://127.0.0.1:54324.
 |---|---|
 | `src/index.css` | Theme tokens and every component style, including the phone layout (`@media`) |
 | `src/ui/` | Buttons (pills), dialog, tooltip, icons |
-| `src/lib/api.ts` | Typed client for the Hono API (`server/src/routes`), or the demo stand-in |
+| `src/lib/api.ts` | Typed client for the Hono API (`server/src/routes`) |
+| `src/lib/auth.ts` | Emailed-code sign-in, sign-out, session and access-token helpers (Supabase Auth) |
+| `src/lib/realtime.ts` | Supabase Realtime hooks: inbox, conversation, online presence |
 | `src/lib/types.ts` | Response shapes; keep in sync with the server |
 | `src/lib/time.ts` | Date and time formatting (browser local time) |
 | `src/screens/Login.tsx` | Emailed-code sign-in |

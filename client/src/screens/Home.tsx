@@ -2,19 +2,16 @@ import { useState } from 'react'
 import { StatusContext, useAsync, usePolling, useStatusState } from '../app/hooks'
 import { api } from '../lib/api'
 import { useInbox, useOnlineMembers } from '../lib/realtime'
-import { DEMO } from '../lib/supabase'
 import type { Profile } from '../lib/types'
 import { BrotherHome } from './BrotherHome'
 import { Messages } from './Messages'
 import { PledgeHome } from './PledgeHome'
 import { ProfileDialog, StatusLine, TopBar, type NavTab } from './shared'
 
-// Realtime pushes changes; polling is only a safety net (demo mode has no realtime).
-const CONVERSATIONS_POLL_MS = DEMO ? 5_000 : 60_000
+// Realtime pushes changes; polling is only a safety net.
+const CONVERSATIONS_POLL_MS = 60_000
 
-/** One tab per place. Pledges: home, progress, messages. Brothers add free time. */
-export type Tab = 'home' | 'progress' | 'free'
-type View = { kind: 'tab'; tab: Tab } | { kind: 'messages'; with?: string }
+type View = { kind: 'home' } | { kind: 'messages'; with?: string }
 
 export function Home({
   me,
@@ -25,7 +22,7 @@ export function Home({
   onSignOut: () => void
   onProfileChange: (p: Profile) => void
 }) {
-  // No standing hint: the status line only reports what you just did. Demo mode is flagged in the top bar.
+  // No standing hint: the status line only reports what you just did.
   const status = useStatusState('')
   const [view, setView] = useState<View>({ kind: 'tab', tab: 'home' })
   const [profileOpen, setProfileOpen] = useState(false)
@@ -60,10 +57,9 @@ export function Home({
         <TopBar
           me={me}
           unread={unread}
-          demo={DEMO}
-          tabs={tabs}
-          page={view.kind === 'messages' ? 'messages' : view.tab}
-          onNavigate={(id) => go(id === 'messages' ? { kind: 'messages' } : { kind: 'tab', tab: id as Tab })}
+          page={view.kind === 'messages' ? 'messages' : 'dashboard'}
+          onDashboard={() => go({ kind: 'home' })}
+          onMessages={() => go({ kind: 'messages' })}
           onProfile={() => setProfileOpen(true)}
           onSignOut={onSignOut}
         />

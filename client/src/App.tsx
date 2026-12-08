@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { Session } from '@supabase/supabase-js'
 import { api, ApiError, errorMessage } from './lib/api'
-import { getDemoRole, setDemoRole } from './lib/demo'
-import { DEMO, supabase } from './lib/supabase'
+import { onSessionChange, signOut } from './lib/auth'
 import type { Profile } from './lib/types'
 import { Home } from './screens/Home'
 import { Login } from './screens/Login'
@@ -13,48 +11,29 @@ type State =
   | { kind: 'signed-in'; me: Profile }
 
 export default function App() {
-  const [state, setState] = useState<State>(() =>
-    DEMO && !getDemoRole() ? { kind: 'signed-out' } : { kind: 'loading' },
-  )
-
-  async function loadMe() {
-    try {
-      setState({ kind: 'signed-in', me: await api.me() })
-    } catch (err) {
-      // 403: no profile or membership deactivated. Don't keep a useless session around.
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) await supabase?.auth.signOut()
-      setState({ kind: 'signed-out', notice: errorMessage(err) })
-    }
-  }
+  const [state, setState] = useState<State>({ kind: 'loading' })
 
   useEffect(() => {
-    if (DEMO) {
-      if (getDemoRole()) void loadMe()
-      return
+    let live = true
+    async function loadMe() {
+      try {
+        const me = await api.me()
+        if (live) setState({ kind: 'signed-in', me })
+      } catch (err) {
+        // 401/403 from /profiles/me: no profile or membership deactivated. Don't keep a useless session around.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) await signOut()
+        if (live) setState({ kind: 'signed-out', notice: errorMessage(err) })
+      }
     }
-    // undefined = no session seen yet, null = signed out. Starting at undefined means the
-    // first signed-out check still runs, so the app leaves the loading screen.
-    let current: string | null | undefined
-    const onSession = (session: Session | null) => {
-      const id = session?.user.id ?? null
-      if (id === current) return
-      current = id
+    const unsubscribe = onSessionChange((session) => {
       if (session) void loadMe()
-      else setState({ kind: 'signed-out' })
+      else setState((s) => (s.kind === 'signed-out' ? s : { kind: 'signed-out' }))
+    })
+    return () => {
+      live = false
+      unsubscribe()
     }
-    void supabase!.auth.getSession().then(({ data }) => onSession(data.session))
-    const { data } = supabase!.auth.onAuthStateChange((_event, session) => onSession(session))
-    return () => data.subscription.unsubscribe()
   }, [])
-
-  async function signOut() {
-    if (DEMO) {
-      setDemoRole(null)
-      setState({ kind: 'signed-out' })
-    } else {
-      await supabase!.auth.signOut()
-    }
-  }
 
   if (state.kind === 'loading') {
     return (
@@ -63,6 +42,12 @@ export default function App() {
       </div>
     )
   }
-  if (state.kind === 'signed-out') return <Login notice={state.notice} onDemo={() => void loadMe()} />
-  return <Home me={state.me} onSignOut={signOut} onProfileChange={(me) => setState({ kind: 'signed-in', me })} />
+  if (state.kind === 'signed-out') return <Login notice={state.notice} />
+  return (
+    <Home
+      me={state.me}
+      onSignOut={() => void signOut()}
+      onProfileChange={(me) => setState({ kind: 'signed-in', me })}
+    />
+  )
 }

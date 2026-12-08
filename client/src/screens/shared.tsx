@@ -19,17 +19,16 @@ export function TopBar({
   unread,
   tabs,
   page,
-  demo,
-  onNavigate,
+  onDashboard,
+  onMessages,
   onProfile,
   onSignOut,
 }: {
   me: Profile
   unread: number | null
-  tabs: NavTab[]
-  page: string
-  demo: boolean
-  onNavigate: (id: string) => void
+  page: 'dashboard' | 'messages'
+  onDashboard: () => void
+  onMessages: () => void
   onProfile: () => void
   onSignOut: () => void
 }) {
@@ -40,20 +39,19 @@ export function TopBar({
       <header className="topbar">
         <span className="brand">ΚΘΠ Brother Booker</span>
         <span className="spacer" />
-        {demo && <span className="demo-tag">Demo: nothing is saved</span>}
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className="navlink"
-            aria-current={page === t.id ? 'page' : undefined}
-            aria-label={label(t)}
-            onClick={() => onNavigate(t.id)}
-          >
-            {t.label}
-            {badge(t)}
-          </button>
-        ))}
+        <button type="button" className="navlink" aria-current={page === 'dashboard' ? 'page' : undefined} onClick={onDashboard}>
+          Home
+        </button>
+        <button
+          type="button"
+          className="navlink"
+          aria-current={page === 'messages' ? 'page' : undefined}
+          aria-label={messagesLabel}
+          onClick={onMessages}
+        >
+          Messages
+          {badge}
+        </button>
         <button type="button" className="navlink" onClick={onProfile}>
           Profile
         </button>

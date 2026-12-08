@@ -1,5 +1,4 @@
-import { demoApi } from './demo'
-import { DEMO, supabase } from './supabase'
+import { getAccessToken } from './auth'
 import type {
   AvailabilityBlock,
   Booking,
@@ -57,16 +56,20 @@ export interface Api {
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api'
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const { data } = await supabase!.auth.getSession()
-  const token = data.session?.access_token
-  const res = await fetch(BASE + path, {
-    method,
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  const token = await getAccessToken()
+  let res: Response
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new ApiError(0, 'network_error', 'Can’t reach the server. Check your connection and try again.')
+  }
   if (res.status === 204) return undefined as T
   const json = await res.json().catch(() => null)
   if (!res.ok) {
@@ -81,7 +84,7 @@ function qs(params: Record<string, string | undefined>) {
   return entries.length ? '?' + new URLSearchParams(entries).toString() : ''
 }
 
-const httpApi: Api = {
+export const api: Api = {
   me: () => request('GET', '/profiles/me'),
   updateMe: (body) => request('PATCH', '/profiles/me', body),
   classes: () => request('GET', '/classes'),
@@ -107,8 +110,6 @@ const httpApi: Api = {
     await request('POST', `/conversations/${cid}/read`)
   },
 }
-
-export const api: Api = DEMO ? demoApi : httpApi
 
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
