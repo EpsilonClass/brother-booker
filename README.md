@@ -54,7 +54,7 @@ What's in the fake data:
 | Brothers | 34 across Alpha–Delta (6 / 8 / 9 / 11), each with some free time over the next 2 weeks |
 | Pledges | 12, all Epsilon |
 | **Pledge view** | The pledge sees Delta only (the class directly above Epsilon): 3 done, 1 exempt, 2 confirmed, 1 waiting for a reply, 1 declined (back to "to book"), 3 more to book. Gamma is locked until Delta is finished. Alpha and Beta are never shown. The server still returns every class; `client/src/screens/order.ts` applies the order rule |
-| **Brother view** | 6 interviews done, 2 confirmed upcoming, 3 pending requests to confirm or decline |
+| **Brother view** | A Delta brother: 6 pledges done, 2 confirmed upcoming, 3 pending requests, 1 pledge who has not asked yet (12 Epsilon pledges in all) |
 | Times | Generated relative to now, but moved into 10 AM to 8 PM local, so the demo never shows 1 AM interviews when opened late at night |
 | Messages | 2 unread conversations (only the count is shown) |
 

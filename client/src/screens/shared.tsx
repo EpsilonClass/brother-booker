@@ -9,46 +9,51 @@ import { roleLabel } from './util'
 // Top bar
 // ---------------------------------------------------------------------------
 
+export interface NavTab {
+  id: string
+  label: string
+}
+
 export function TopBar({
   me,
   unread,
+  tabs,
   page,
   demo,
-  onDashboard,
-  onMessages,
+  onNavigate,
   onProfile,
   onSignOut,
 }: {
   me: Profile
   unread: number | null
-  page: 'dashboard' | 'messages'
+  tabs: NavTab[]
+  page: string
   demo: boolean
-  onDashboard: () => void
-  onMessages: () => void
+  onNavigate: (id: string) => void
   onProfile: () => void
   onSignOut: () => void
 }) {
-  const messagesLabel = unread ? `Messages, ${unread} unread` : 'Messages'
-  const badge = !!unread && <span className="badge">{unread}</span>
+  const label = (t: NavTab) => (t.id === 'messages' && unread ? `Messages, ${unread} unread` : t.label)
+  const badge = (t: NavTab) => t.id === 'messages' && !!unread && <span className="badge">{unread}</span>
   return (
     <>
       <header className="topbar">
         <span className="brand">ΚΘΠ Brother Booker</span>
         <span className="spacer" />
         {demo && <span className="demo-tag">Demo: nothing is saved</span>}
-        <button type="button" className="navlink" aria-current={page === 'dashboard' ? 'page' : undefined} onClick={onDashboard}>
-          Home
-        </button>
-        <button
-          type="button"
-          className="navlink"
-          aria-current={page === 'messages' ? 'page' : undefined}
-          aria-label={messagesLabel}
-          onClick={onMessages}
-        >
-          Messages
-          {badge}
-        </button>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className="navlink"
+            aria-current={page === t.id ? 'page' : undefined}
+            aria-label={label(t)}
+            onClick={() => onNavigate(t.id)}
+          >
+            {t.label}
+            {badge(t)}
+          </button>
+        ))}
         <button type="button" className="navlink" onClick={onProfile}>
           Profile
         </button>
@@ -60,20 +65,14 @@ export function TopBar({
           Sign out
         </button>
       </header>
-      {/* Phone: the same three places as a bottom tab bar. Sign out lives in Profile. */}
+      {/* Phone: the same places as a bottom tab bar. Sign out lives in Profile. */}
       <nav className="tabbar" aria-label="Main">
-        <button type="button" aria-current={page === 'dashboard' ? 'page' : undefined} onClick={onDashboard}>
-          Home
-        </button>
-        <button
-          type="button"
-          aria-current={page === 'messages' ? 'page' : undefined}
-          aria-label={messagesLabel}
-          onClick={onMessages}
-        >
-          Messages
-          {badge}
-        </button>
+        {tabs.map((t) => (
+          <button key={t.id} type="button" aria-current={page === t.id ? 'page' : undefined} aria-label={label(t)} onClick={() => onNavigate(t.id)}>
+            {t.label}
+            {badge(t)}
+          </button>
+        ))}
         <button type="button" onClick={onProfile}>
           Profile
         </button>
@@ -262,5 +261,43 @@ export function ProfileDialog({
         </Button>
       </div>
     </Dialog>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Progress numbers: each color is printed right on its number, so there is no legend to decode
+// ---------------------------------------------------------------------------
+
+export type StatTone = 'done' | 'booked' | 'todo' | 'waiting' | 'exempt'
+
+/** A row of big numbers, each topped by its own color, and a bar of the same colors under them. */
+export function Stats({
+  items,
+  bar,
+  barLabel,
+}: {
+  items: { tone: StatTone; n: number; label: string; sub?: string }[]
+  /** Segment sizes for the bar, in the same order as the first items; exempt is never in the bar. */
+  bar: number[]
+  barLabel: string
+}) {
+  const barItems = items.filter((i) => i.tone !== 'exempt')
+  return (
+    <>
+      <div className="stats" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+        {items.map((s) => (
+          <div className={`stat ${s.tone}`} key={s.label}>
+            <div className="n">{s.n}</div>
+            <div className="l">{s.label}</div>
+            {s.sub && <div className="s">{s.sub}</div>}
+          </div>
+        ))}
+      </div>
+      <div className="mbar" role="img" aria-label={barLabel}>
+        {barItems.map((s, k) => (
+          <i key={s.label} className={s.tone} style={{ flex: bar[k] }} />
+        ))}
+      </div>
+    </>
   )
 }

@@ -116,16 +116,26 @@ function soon(hoursAhead: number) {
   return d.getTime()
 }
 
+// Optional, git-ignored file of real names per class: { "Gamma": ["A B", ...], "Delta": [...] }.
+// Missing file or class = generated names. Never commit it.
+const roster: Record<string, string[]> =
+  Object.values(import.meta.glob<Record<string, string[]>>('./roster.local.json', { eager: true, import: 'default' }))[0] ?? {}
+
 function build(role: MemberRole): Store {
   const rand = rng(20261205)
   const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)]
   const used = new Set<string>()
+  const taken = new Map<number, number>()
   const person = (class_id: number, r: MemberRole): Profile => {
-    let name = ''
-    do name = `${pick(FIRST)} ${pick(LAST)}`
-    while (used.has(name))
+    const n = taken.get(class_id) ?? 0
+    taken.set(class_id, n + 1)
+    let name = roster[classes[class_id - 1].name]?.[n] ?? ''
+    if (!name) {
+      do name = `${pick(FIRST)} ${pick(LAST)}`
+      while (used.has(name))
+    }
     used.add(name)
-    const slug = name.toLowerCase().replace(' ', '.')
+    const slug = name.toLowerCase().replace(/[^a-z]+/g, '.')
     return {
       id: id('u'),
       email: `${slug}@northeastern.edu`,
@@ -139,12 +149,13 @@ function build(role: MemberRole): Store {
     }
   }
 
-  const sizes = [6, 8, 9, 11] // Alpha..Delta brothers
+  const sizes = [6, 8, 9, 11].map((n, i) => roster[classes[i].name]?.length || n) // Alpha..Delta brothers
   const brothers = sizes.flatMap((n, i) => Array.from({ length: n }, () => person(i + 1, 'brother')))
-  const pledges = Array.from({ length: 12 }, () => person(5, 'pledge'))
+  const pledges = Array.from({ length: Math.max(12, roster.Epsilon?.length ?? 0) }, () => person(5, 'pledge'))
   brothers[0].is_admin = true
   const people = [...brothers, ...pledges]
-  const me = role === 'pledge' ? pledges[0] : brothers[17]
+  // The brother view is a Delta brother (the class directly above the Epsilon pledges).
+  const me = role === 'pledge' ? pledges[0] : brothers.filter((b) => b.class_id === 4)[3]
 
   // Availability: a few evening or afternoon blocks per brother over the next two weeks.
   const blocks: Store['blocks'] = []
@@ -345,6 +356,13 @@ export const demoApi: Api = {
     const p = db().people.find((x) => x.id === pid)
     return p ? wait(p) : fail('Member not found')
   },
+
+  profiles: (q) =>
+    wait(
+      db()
+        .people.filter((p) => p.active && (!q.role || p.role === q.role) && (q.class_id === undefined || p.class_id === q.class_id))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    ),
 
   progress: (pledgeId) => {
     const s = db()

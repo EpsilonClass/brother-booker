@@ -28,10 +28,12 @@ up in Mailpit at http://127.0.0.1:54324.
 | `src/lib/types.ts` | Response shapes; keep in sync with the server |
 | `src/lib/time.ts` | Date and time formatting (browser local time) |
 | `src/screens/Login.tsx` | Emailed-code sign-in |
-| `src/screens/PledgeHome.tsx` | Pledge home (next interview, "Book next"), and the full class list |
+| `src/screens/Home.tsx` | Top bar, tabs (Home, Progress, Free time for brothers, Messages) and profile |
+| `src/screens/PledgeHome.tsx` | Pledge Home (next interview, "Book next") and Progress (counts and every brother in a class) |
 | `src/screens/order.ts` | The interview-order rule (two classes above, second locked) applied in the client |
 | `src/screens/nextFree.ts` | "Free Tue 8 PM": asks each brother's availability until the server returns `next_free` |
-| `src/screens/BrotherHome.tsx` | Requests to answer, upcoming, and the free-time editor |
+| `src/screens/BrotherHome.tsx` | Brother Home (requests, next interview) and Progress (pledges done, coming up, waiting) |
+| `src/screens/FreeTime.tsx` | Free time tab: list of day bars or the drag week grid, plus the add-free-time form |
 | `src/screens/ScheduleDialog.tsx` | Full-page booking and reschedule sheet |
 | `src/screens/Messages.tsx` | Conversations (list and chat; one at a time on a phone) |
 
