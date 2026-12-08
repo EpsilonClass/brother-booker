@@ -72,6 +72,28 @@ export function useAsync<T>(load: () => Promise<T>, deps: unknown[]) {
   return { data, error, reload }
 }
 
+/**
+ * Call `fn` every `ms` while the browser tab is visible, and once right away when
+ * the tab becomes visible again. Hidden tabs don't poll.
+ */
+export function usePolling(fn: () => void, ms: number) {
+  const ref = useRef(fn)
+  useLayoutEffect(() => {
+    ref.current = fn
+  })
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') ref.current()
+    }
+    const t = setInterval(tick, ms)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [ms])
+}
+
 /** Current time, re-rendering every `ms`. */
 export function useNow(ms = 1000) {
   const [now, setNow] = useState(() => Date.now())

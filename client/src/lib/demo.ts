@@ -9,6 +9,7 @@ import type {
   Booking,
   BookingStatus,
   MemberRole,
+  Message,
   PledgeClass,
   Profile,
   Progress,
@@ -74,6 +75,18 @@ interface Store {
   bookings: Omit<Booking, 'pledge' | 'brother'>[]
   blocks: (AvailabilityBlock & { user_id: string })[]
   exemptions: { pledge_id: string; brother_id: string; reason: string }[]
+  convs: {
+    id: string
+    user_a: string
+    user_b: string
+    last_message_at: string | null
+    my_last_read: string | null
+    /** When the other person last read the conversation. */
+    their_read: string | null
+    /** A read that "happens" a few seconds after we send, so receipts can be seen in the demo. */
+    their_read_later: string | null
+  }[]
+  messages: Message[]
 }
 
 let store: Store | null = null
@@ -181,7 +194,63 @@ function build(role: MemberRole): Store {
     book(pledges[10], me, soon(76), 'pending')
   }
 
-  return { me, people, bookings, blocks, exemptions }
+  // A few conversations with the people the demo user is meeting soon.
+  const convs: Store['convs'] = []
+  const messages: Message[] = []
+  type Line = [mine: boolean, body: string, minutesAgo: number]
+  const chat = (other: Profile, lines: Line[], read: boolean, theyReadMinutesAgo?: number) => {
+    const cid = id('c')
+    for (const [mine, body, ago] of lines) {
+      messages.push({
+        id: id('m'),
+        conversation_id: cid,
+        sender_id: mine ? me.id : other.id,
+        body,
+        created_at: iso(Date.now() - ago * MINUTE),
+      })
+    }
+    const last = iso(Date.now() - lines[lines.length - 1][2] * MINUTE)
+    // By default they've read up to their own latest message.
+    const theirLast = [...lines].reverse().find((l) => !l[0])
+    const theyRead = theyReadMinutesAgo ?? theirLast?.[2]
+    convs.push({
+      id: cid,
+      user_a: me.id,
+      user_b: other.id,
+      last_message_at: last,
+      my_last_read: read ? last : null,
+      their_read: theyRead === undefined ? null : iso(Date.now() - theyRead * MINUTE),
+      their_read_later: null,
+    })
+  }
+  const otherIn = (b: Store['bookings'][number]) =>
+    people.find((p) => p.id === (role === 'pledge' ? b.brother_id : b.pledge_id))!
+  const [a, b, c] = bookings.filter((x) => x.status === 'confirmed' || x.status === 'pending').map(otherIn)
+  if (role === 'pledge') {
+    chat(a, [
+      [true, 'Hi! Looking forward to our interview. Is the location still good for you?', 180],
+      [false, 'Yep, see you there. Bring any questions you have about the chapter!', 95],
+      [false, 'Feel free to grab a coffee on the way, no rush.', 94],
+    ], false)
+    chat(c, [[true, 'Hi, I just sent a request for later this week. Let me know if another time works better.', 600]], true, 550)
+    chat(b, [
+      [false, 'Hey, I might be a few minutes late on our day, sorry in advance.', 2900],
+      [true, 'No worries at all, thanks for the heads up!', 2880],
+    ], true)
+  } else {
+    chat(a, [
+      [false, 'Hi! Just confirming our interview. Should I meet you at the entrance?', 120],
+      [true, 'Yes, I will be right by the entrance.', 110],
+      [false, 'Great, thank you!', 64],
+    ], false)
+    chat(c, [[false, 'Hello! I requested a time this week, hope that works for you.', 400]], false)
+    chat(b, [
+      [true, 'Thanks for booking. See you soon!', 3000],
+      [false, 'Thank you, see you then!', 2950],
+    ], true)
+  }
+
+  return { me, people, bookings, blocks, exemptions, convs, messages }
 }
 
 function db(): Store {
@@ -409,14 +478,65 @@ export const demoApi: Api = {
 
   conversations: () => {
     const s = db()
-    const others = s.people.filter((p) => p.id !== s.me.id).slice(3, 7)
     return wait(
-      others.map((o, i) => ({
-        id: `c-${i}`,
-        unread: i < 2,
-        last_message_at: iso(Date.now() - (i + 1) * HOUR),
-        other: { id: o.id, full_name: o.full_name, role: o.role },
-      })),
+      [...s.convs]
+        .sort((a, b) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? ''))
+        .map((c) => {
+          const o = s.people.find((p) => p.id === (c.user_a === s.me.id ? c.user_b : c.user_a))
+          return {
+            id: c.id,
+            unread: !!c.last_message_at && (!c.my_last_read || c.last_message_at > c.my_last_read),
+            other_last_read_at:
+              c.their_read_later && c.their_read_later <= iso(Date.now()) ? c.their_read_later : c.their_read,
+            last_message_at: c.last_message_at,
+            other: o ? { id: o.id, full_name: o.full_name, role: o.role } : null,
+          }
+        }),
     )
+  },
+
+  startConversation: (userId) => {
+    const s = db()
+    if (userId === s.me.id) return fail('You cannot message yourself')
+    if (!s.people.some((p) => p.id === userId)) return fail('Member not found')
+    let c = s.convs.find((x) => x.user_a === userId || x.user_b === userId)
+    if (!c) {
+      c = { id: id('c'), user_a: s.me.id, user_b: userId, last_message_at: null, my_last_read: null, their_read: null, their_read_later: null }
+      s.convs.push(c)
+    }
+    return wait({ id: c.id, user_a: c.user_a, user_b: c.user_b, last_message_at: c.last_message_at })
+  },
+
+  messages: (cid, before) => {
+    const s = db()
+    if (!s.convs.some((c) => c.id === cid)) return fail('Conversation not found')
+    const all = s.messages
+      .filter((m) => m.conversation_id === cid && (!before || m.created_at < before))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    const page = all.slice(-50)
+    return wait({ messages: page, next_before: all.length > 50 ? page[0].created_at : null })
+  },
+
+  sendMessage: (cid, body) => {
+    const s = db()
+    const c = s.convs.find((x) => x.id === cid)
+    if (!c) return fail('Conversation not found')
+    const text = body.trim()
+    if (!text) return fail('Message is empty')
+    const m: Message = { id: id('m'), conversation_id: cid, sender_id: s.me.id, body: text, created_at: iso(Date.now()) }
+    s.messages.push(m)
+    c.last_message_at = m.created_at
+    c.my_last_read = m.created_at
+    // Pretend the other person reads it a few seconds later.
+    if (c.their_read_later && c.their_read_later <= m.created_at) c.their_read = c.their_read_later
+    c.their_read_later = iso(Date.now() + 6000)
+    return wait(m)
+  },
+
+  markRead: (cid) => {
+    const c = db().convs.find((x) => x.id === cid)
+    if (!c) return fail('Conversation not found')
+    c.my_last_read = iso(Date.now())
+    return wait(undefined)
   },
 }

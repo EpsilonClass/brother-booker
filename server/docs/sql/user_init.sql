@@ -152,7 +152,7 @@ create index booking_events_unprocessed_idx
 create table public.action_tokens (
   token_hash  bytea primary key,                  -- sha256 of the raw token
   booking_id  uuid not null references public.bookings (id) on delete cascade,
-  action      text not null check (action in ('accept', 'decline')),
+  action      text not null check (action in ('confirm', 'decline')),
   expires_at  timestamptz not null,
   used_at     timestamptz,
   created_at  timestamptz not null default now()

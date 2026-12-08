@@ -1,6 +1,6 @@
 # Brother Booker: client
 
-React + TypeScript + Vite. Win9x look in KTP blue and white, following `docs/STYLE.md`.
+React + TypeScript + Vite. Minimal navy and white design based on the Figma mockups, following `docs/STYLE.md`.
 
 ```bash
 npm install

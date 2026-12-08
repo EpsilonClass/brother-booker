@@ -4,7 +4,10 @@ import type {
   AvailabilityBlock,
   Booking,
   BookingStatus,
+  Conversation,
   ConversationSummary,
+  Message,
+  MessagePage,
   NewBooking,
   PledgeClass,
   Profile,
@@ -41,6 +44,11 @@ export interface Api {
   addAvailability(start: string, end: string): Promise<AvailabilityBlock>
   deleteAvailability(id: string): Promise<void>
   conversations(): Promise<ConversationSummary[]>
+  /** Get or create the 1:1 conversation with another member. */
+  startConversation(userId: string): Promise<Conversation>
+  messages(conversationId: string, before?: string): Promise<MessagePage>
+  sendMessage(conversationId: string, body: string): Promise<Message>
+  markRead(conversationId: string): Promise<void>
 }
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api'
@@ -88,6 +96,12 @@ const httpApi: Api = {
   addAvailability: (start, end) => request('POST', '/availability', { start, end }),
   deleteAvailability: (id) => request('DELETE', `/availability/${id}`),
   conversations: () => request('GET', '/conversations'),
+  startConversation: (userId) => request('POST', '/conversations', { user_id: userId }),
+  messages: (cid, before) => request('GET', `/conversations/${cid}/messages` + qs({ before })),
+  sendMessage: (cid, body) => request('POST', `/conversations/${cid}/messages`, { body }),
+  markRead: async (cid) => {
+    await request('POST', `/conversations/${cid}/read`)
+  },
 }
 
 export const api: Api = DEMO ? demoApi : httpApi
