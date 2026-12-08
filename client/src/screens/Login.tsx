@@ -52,8 +52,8 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
     <div className="app">
       <div className="auth">
         <div className="auth-inner">
-          <span className="brand">Brother Booker</span>
-          <h1>Log In</h1>
+          <span className="brand">ΚΘΠ Brother Booker</span>
+          <h1>Log in</h1>
           <div className="card">
             {error && <div className="error-text">{error}</div>}
 
@@ -114,7 +114,7 @@ export function Login({ onDemo, notice }: { onDemo: (role: MemberRole) => void; 
                   </p>
                 </div>
                 <Button type="submit" primary block disabled={busy || code.length !== 6}>
-                  {busy ? 'Signing in...' : 'Sign In'}
+                  {busy ? 'Signing in...' : 'Sign in'}
                 </Button>
                 <div>
                   <button

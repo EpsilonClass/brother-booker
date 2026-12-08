@@ -1,4 +1,8 @@
-/** Date helpers. Everything is shown in the browser's local time (the chapter is in Boston). */
+/**
+ * Date helpers. Everything is shown in the browser's local time (the chapter is in Boston).
+ * Interview times in demo mode are generated relative to "now", so they can look odd (1 AM)
+ * if you open the demo at midnight; demo.ts keeps them between 10 AM and 8 PM.
+ */
 
 export const MINUTE = 60_000
 export const HOUR = 60 * MINUTE
@@ -19,6 +23,33 @@ export const formatShortDay = (d: Date | string) => shortDayFmt.format(new Date(
 export const formatWhen = (d: Date | string) => `${formatDay(d)}, ${formatTime(d)}`
 /** "7:30 PM - 8:00 PM" */
 export const formatSpan = (r: { start: string; end: string }) => `${formatTime(r.start)} - ${formatTime(r.end)}`
+
+/** "Thu 12/10" */
+export const formatDayNum = (d: Date | string) => {
+  const x = new Date(d)
+  return `${x.toLocaleDateString('en-US', { weekday: 'short' })} ${x.getMonth() + 1}/${x.getDate()}`
+}
+/** "8 PM" or "6:30 PM": drops ":00" so short lines stay short. */
+export const formatClock = (d: Date | string | number) => formatTime(new Date(d)).replace(':00', '')
+/** "Tue 8 PM" */
+export const formatFree = (d: Date | string | number) =>
+  `${new Date(d).toLocaleDateString('en-US', { weekday: 'short' })} ${formatClock(d)}`
+/** Short name of the viewer's time zone, e.g. "EST". */
+export const timeZoneLabel = () =>
+  new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')
+    ?.value ?? 'your time zone'
+
+/** "in 25 minutes", "in 3 hours", "tomorrow", "in 4 days", "today" (by calendar day). */
+export function formatRelative(target: Date | string, now = Date.now()) {
+  const t = new Date(target).getTime()
+  const diff = t - now
+  if (diff <= 0) return 'now'
+  if (diff < HOUR) return `in ${Math.max(1, Math.round(diff / MINUTE))} minutes`
+  const days = Math.round((startOfDay(new Date(t)).getTime() - startOfDay(new Date(now)).getTime()) / DAY)
+  if (days <= 0) return `in ${Math.round(diff / HOUR)} hours`
+  if (days === 1) return 'tomorrow'
+  return `in ${days} days`
+}
 
 /** "1h 30m", "45m", "6h" */
 export function formatDuration(ms: number) {

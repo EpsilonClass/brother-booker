@@ -21,13 +21,8 @@ export function Home({
   onSignOut: () => void
   onProfileChange: (p: Profile) => void
 }) {
-  const status = useStatusState(
-    DEMO
-      ? 'Demo mode: sample data, nothing is saved'
-      : me.role === 'brother'
-        ? 'Drag down a day to add or remove free time'
-        : `Signed in as ${me.email}`,
-  )
+  // No standing hint: the status line only reports what you just did. Demo mode is flagged in the top bar.
+  const status = useStatusState('')
   const [view, setView] = useState<View>({ kind: 'home' })
   const [profileOpen, setProfileOpen] = useState(false)
   const classes = useAsync(() => api.classes(), [])
@@ -43,6 +38,8 @@ export function Home({
   }
   const onMessage = (userId: string) => go({ kind: 'messages', with: userId })
   const props = { me, classes: classes.data ?? [], onMessage }
+  // Pledge and brother homes need the class list (for the order rule), so wait for it.
+  const classesReady = classes.data !== null
 
   return (
     <StatusContext.Provider value={status}>
@@ -50,6 +47,7 @@ export function Home({
         <TopBar
           me={me}
           unread={unread}
+          demo={DEMO}
           page={view.kind === 'messages' ? 'messages' : 'dashboard'}
           onDashboard={() => go({ kind: 'home' })}
           onMessages={() => go({ kind: 'messages' })}
@@ -64,6 +62,14 @@ export function Home({
             reloadConversations={convs.reload}
             startWith={view.with}
           />
+        ) : classes.error ? (
+          <main className="page">
+            <div className="error-text">{classes.error}</div>
+          </main>
+        ) : !classesReady ? (
+          <main className="page">
+            <p className="muted">Loading...</p>
+          </main>
         ) : me.role === 'pledge' ? (
           <PledgeHome {...props} />
         ) : (
@@ -75,6 +81,7 @@ export function Home({
             me={me}
             className={classes.data?.find((c) => c.id === me.class_id)?.name}
             onSaved={onProfileChange}
+            onSignOut={onSignOut}
             onClose={() => setProfileOpen(false)}
           />
         )}
