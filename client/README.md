@@ -9,8 +9,9 @@ npm run dev        # http://localhost:5173
 
 ## Configuration
 
-The app needs a backend: copy `.env.example` to `.env.local` and fill in the Supabase
-URL and publishable key (the app refuses to start without them), then run the API
+The app needs a backend: copy `.env.example` to `.env` and fill in the **hosted** Supabase
+project URL and publishable key (the app shows a "Not configured" page without them, or
+if the URL is a local address), then run the API
 (`cd ../server && npm run dev`, port 3000). Vite proxies `/api` to it in dev. For a
 production build where the API lives on another origin, set `VITE_API_URL` (for example
 `https://api.example.org/api`) and add the client's origin to the server's `CORS_ORIGINS`.

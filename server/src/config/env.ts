@@ -4,15 +4,18 @@ function required(name: string): string {
   return value
 }
 
+/** Set NODE_ENV=production on the deployed server: no localhost fallbacks there. */
+const PROD = process.env.NODE_ENV === 'production'
+
 export const env = {
   PORT: Number(process.env.PORT ?? 3000),
   SUPABASE_URL: required('SUPABASE_URL'),
   SUPABASE_PUBLISHABLE_KEY: required('SUPABASE_PUBLISHABLE_KEY'),
   SUPABASE_SECRET_KEY: required('SUPABASE_SECRET_KEY'),
-  /** Public URL of the client app; used to build links in emails. */
-  APP_URL: process.env.APP_URL ?? 'http://localhost:5173',
-  /** Comma-separated list of allowed CORS origins. */
-  CORS_ORIGINS: (process.env.CORS_ORIGINS ?? process.env.APP_URL ?? 'http://localhost:5173')
+  /** Public URL of the client app; used to build links in emails. Required in production. */
+  APP_URL: PROD ? required('APP_URL') : (process.env.APP_URL ?? 'http://localhost:5173'),
+  /** Comma-separated list of allowed CORS origins. Defaults to APP_URL. */
+  CORS_ORIGINS: (process.env.CORS_ORIGINS ?? (PROD ? required('APP_URL') : (process.env.APP_URL ?? 'http://localhost:5173')))
     .split(',')
     .map((s) => s.trim()),
   /** Shared secret for scheduled job endpoints (sent as `Authorization: Bearer <secret>`). */
@@ -27,4 +30,11 @@ export const env = {
   MAIL_FROM_NAME: process.env.MAIL_FROM_NAME ?? 'Brother Booker',
   /** How long emailed confirm/decline links stay valid. */
   ACTION_TOKEN_TTL_HOURS: Number(process.env.ACTION_TOKEN_TTL_HOURS ?? 72),
+}
+
+if (PROD) {
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/
+  for (const [name, value] of [['SUPABASE_URL', env.SUPABASE_URL], ['APP_URL', env.APP_URL]] as const) {
+    if (local.test(value)) throw new Error(`${name} points at ${value}, a local address, but NODE_ENV=production`)
+  }
 }

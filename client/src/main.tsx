@@ -1,14 +1,15 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { configProblems } from './config'
 import './index.css'
 
 const root = createRoot(document.getElementById('root')!)
 
-const missing = ['VITE_SUPABASE_URL', 'VITE_SUPABASE_PUBLISHABLE_KEY'].filter((k) => !import.meta.env[k])
+const problems = configProblems()
 
-if (missing.length) {
+if (problems.length) {
   // Show the problem instead of a blank page. App is not imported here, because
-  // lib/supabase.ts throws on load without these.
+  // lib/supabase.ts throws on load without a Supabase URL and key.
   root.render(
     <div className="app">
       <div className="auth">
@@ -16,10 +17,14 @@ if (missing.length) {
           <span className="brand">ΚΘΠ Brother Booker</span>
           <h1>Not configured</h1>
           <div className="card">
-            <div className="error-text">Missing {missing.join(' and ')}.</div>
+            {problems.map((p) => (
+              <div key={p} className="error-text">
+                {p}
+              </div>
+            ))}
             <p className="muted small">
-              Locally: copy <code>client/.env.example</code> to <code>client/.env.local</code>, fill it in, and restart{' '}
-              <code>npm run dev</code>. In production: set these in your host's build environment and rebuild.
+              Fix <code>client/.env</code> (or the host's build environment) and restart <code>npm run dev</code> or
+              rebuild. See <code>client/.env.example</code>.
             </p>
           </div>
         </div>
