@@ -1,6 +1,6 @@
 # Brother Booker: client
 
-React + TypeScript + Vite. Minimal navy and white design based on the Figma mockups, following `docs/STYLE.md`.
+React + TypeScript + Vite. Calm navy-and-white design (Zilla Slab headlines, Hanken Grotesk text), following `docs/STYLE.md`.
 
 ```bash
 npm install
@@ -22,13 +22,17 @@ up in Mailpit at http://127.0.0.1:54324.
 
 | Path | What |
 |---|---|
-| `src/index.css` | Theme tokens, bevels and every component style |
-| `src/ui/` | Buttons, group boxes, combos, progress bar, dialog, tooltip |
+| `src/index.css` | Theme tokens and every component style, including the phone layout (`@media`) |
+| `src/ui/` | Buttons (pills), dialog, tooltip, icons |
 | `src/lib/api.ts` | Typed client for the Hono API (`server/src/routes`), or the demo stand-in |
 | `src/lib/types.ts` | Response shapes; keep in sync with the server |
+| `src/lib/time.ts` | Date and time formatting (browser local time) |
 | `src/screens/Login.tsx` | Emailed-code sign-in |
-| `src/screens/PledgeHome.tsx` | Next interview, overview / brother detail, brothers grid by class |
-| `src/screens/BrotherHome.tsx` | Next interview, requests list, weekly availability grid |
-| `src/screens/ScheduleDialog.tsx` | Book / reschedule; only offers times inside the brother's availability |
+| `src/screens/PledgeHome.tsx` | Pledge home (next interview, "Book next"), and the full class list |
+| `src/screens/order.ts` | The interview-order rule (two classes above, second locked) applied in the client |
+| `src/screens/nextFree.ts` | "Free Tue 8 PM": asks each brother's availability until the server returns `next_free` |
+| `src/screens/BrotherHome.tsx` | Requests to answer, upcoming, and the free-time editor |
+| `src/screens/ScheduleDialog.tsx` | Full-page booking and reschedule sheet |
+| `src/screens/Messages.tsx` | Conversations (list and chat; one at a time on a phone) |
 
-Keyboard: `B` book interview (pledges), `Esc` clear selection / close dialog, `F2` profile.
+Keyboard: `B` books the first brother under "Book next" (pledge home), `Esc` closes a dialog or the booking page.
