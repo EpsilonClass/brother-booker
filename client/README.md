@@ -12,9 +12,8 @@ npm run dev        # http://localhost:5173
 The app needs a backend: copy `.env.example` to `.env` and fill in the **hosted** Supabase
 project URL and publishable key (the app shows a "Not configured" page without them, or
 if the URL is a local address), then run the API
-(`cd ../server && npm run dev`, port 3000). Vite proxies `/api` to it in dev. For a
-production build where the API lives on another origin, set `VITE_API_URL` (for example
-`https://api.example.org/api`) and add the client's origin to the server's `CORS_ORIGINS`.
+(`cd ../server && npm run dev`, port 3000). Vite proxies `/api` to it in dev.  On Vercel the
+API is served from the same origin (see the root README), so `VITE_API_URL` stays unset.
 
 Sign-in is by 6-digit emailed code; locally the code shows up in Mailpit at
 http://127.0.0.1:54324.

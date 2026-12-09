@@ -139,3 +139,27 @@ Run these against the full stack (see "Running locally") before merging.
 **Both**
 - [ ] **Profile...** (or `F2`) edits the bio
 - [ ] **Sign out** returns to the sign-in screen
+
+## Deploying to Vercel
+
+The client and the API deploy as **one** Vercel project from the repo root (`vercel.json`):
+
+- Install and build both: `server/` with `tsc` → `server/dist/`, then `client/` with Vite → `client/dist/`.
+- `client/dist/` is served as the site. `api/index.mjs` is the API as one Vercel Function: plain
+  JavaScript that loads `server/dist/app.js`, so Vercel never compiles the TypeScript itself.
+- `/api/*` is rewritten to that function, so the client's default API base (`/api`) is the same
+  origin: no `VITE_API_URL`, no CORS setup.
+- A daily cron calls `GET /api/jobs/expire-pending` with `Authorization: Bearer $CRON_SECRET`.
+  Hobby plans allow daily crons only; on Pro it can run hourly.
+
+Project settings: **Root Directory empty (the repo root)**, no framework preset, no build/install
+overrides (vercel.json has them). Environment variables, all in the one project:
+
+| For | Variables |
+|---|---|
+| Client (baked in at build) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
+| API | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `APP_URL` (the site's own URL, used in email links), `CRON_SECRET`, `MAILJET_API_KEY`, `MAILJET_SECRET_KEY`, `MAIL_FROM_EMAIL`, `SEND_EMAIL_HOOK_SECRET` |
+
+Supabase settings that point at the deployment: Authentication → URL Configuration → Site URL =
+`APP_URL`, and the Send Email hook URL = `<APP_URL>/api/hooks/send-email`.
+
