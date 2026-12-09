@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../lib/api'
-import { isChapterEmail, normalizeEmail, sendLoginCode, verifyLoginCode } from '../lib/auth'
+import { CODE_MAX, CODE_MIN, isChapterEmail, normalizeEmail, sendLoginCode, verifyLoginCode } from '../lib/auth'
 import { Button } from '../ui/controls'
 
 /**
- * Sign-in by emailed 6-digit code (passwords are refused by the access-token hook).
+ * Sign-in by emailed one-time code (passwords are refused by the access-token hook).
  * The roster hook rejects anyone who isn't on the KTP roster.
  */
 export function Login({ notice }: { notice?: string | null }) {
@@ -75,7 +75,7 @@ export function Login({ notice }: { notice?: string | null }) {
                 <Button type="submit" primary block disabled={busy || !validEmail}>
                   {busy ? 'Sending...' : 'Send code'}
                 </Button>
-                <p className="muted small">We'll email you a 6-digit sign-in code.</p>
+                <p className="muted small">We'll email you a sign-in code.</p>
               </form>
             ) : (
               <form onSubmit={verify} className="stack" style={{ gap: 24 }}>
@@ -88,9 +88,9 @@ export function Login({ notice }: { notice?: string | null }) {
                     className="field"
                     inputMode="numeric"
                     autoComplete="one-time-code"
-                    placeholder="6-digit code"
+                    placeholder="Code from the email"
                     autoFocus
-                    maxLength={6}
+                    maxLength={CODE_MAX}
                     value={code}
                     onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
                     style={{ letterSpacing: code ? 6 : undefined }}
@@ -99,7 +99,7 @@ export function Login({ notice }: { notice?: string | null }) {
                     Sent to {normalized}
                   </p>
                 </div>
-                <Button type="submit" primary block disabled={busy || code.length !== 6}>
+                <Button type="submit" primary block disabled={busy || code.length < CODE_MIN}>
                   {busy ? 'Signing in...' : 'Sign in'}
                 </Button>
                 <div>

@@ -8,7 +8,7 @@ import { sendMail } from '../lib/mailjet.js'
  * URL `https://<api-host>/api/hooks/send-email`, secret in SEND_EMAIL_HOOK_SECRET).
  * Supabase stops sending auth emails itself and POSTs the email data here instead.
  *
- * Sign-in emails carry only the 6-digit code, never a link: university mail scanners open
+ * Sign-in emails carry only the one-time code, never a link: university mail scanners open
  * links to check them, which uses up a one-time link before the member can click it.
  */
 

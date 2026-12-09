@@ -15,7 +15,7 @@ if the URL is a local address), then run the API
 (`cd ../server && npm run dev`, port 3000). Vite proxies `/api` to it in dev.  On Vercel the
 API is served from the same origin (see the root README), so `VITE_API_URL` stays unset.
 
-Sign-in is by 6-digit emailed code; locally the code shows up in Mailpit at
+Sign-in is by emailed one-time code (6 to 10 digits, per Supabase's Email OTP Length); locally the code shows up in Mailpit at
 http://127.0.0.1:54324.
 
 ## Layout

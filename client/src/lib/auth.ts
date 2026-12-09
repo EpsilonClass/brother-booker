@@ -2,9 +2,16 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 
 /**
- * Sign-in by emailed 6-digit code. Passwords are refused by the access-token hook,
+ * Sign-in by emailed one-time code. Passwords are refused by the access-token hook,
  * and the roster hook rejects anyone who isn't on the roster.
  */
+
+/**
+ * Code length is Supabase's "Email OTP Length" setting (6 to 10 digits), so accept that range
+ * rather than one fixed length.
+ */
+export const CODE_MIN = 6
+export const CODE_MAX = 10
 
 /** Only chapter (Northeastern) addresses can sign in. */
 export function normalizeEmail(email: string) {
@@ -42,7 +49,7 @@ export function takeAuthRedirectError(): string | null {
   if (!code && !params.get('error')) return null
   window.history.replaceState(null, '', window.location.pathname)
   if (code === 'otp_expired') {
-    return 'That sign-in link expired or was already used. Sign in with the 6-digit code from the email instead.'
+    return 'That sign-in link expired or was already used. Sign in with the code from the email instead.'
   }
   return description ?? 'Sign-in failed. Please try again.'
 }

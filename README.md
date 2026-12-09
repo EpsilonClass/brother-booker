@@ -80,7 +80,7 @@ npm run dev
 Vite forwards `/api` to `localhost:3000`, so there's no CORS setup. Restart `npm run dev`
 after changing `.env.local`.
 
-Sign in with your roster email. The 6-digit code arrives in **Mailpit**
+Sign in with your roster email. The sign-in code arrives in **Mailpit**
 (http://127.0.0.1:54324), not your real inbox.
 
 ### Troubleshooting

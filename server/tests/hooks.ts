@@ -51,7 +51,7 @@ describe('POST /hooks/send-email', () => {
     vi.mocked(console.info).mockClear()
   })
 
-  it.each(['signup', 'magiclink'])('sends the 6-digit code with no link for %s', async (type) => {
+  it.each(['signup', 'magiclink'])('sends the code with no link for %s', async (type) => {
     const body = payload(type)
     const res = await post(body, sign(body))
     expect(res.status).toBe(200)
