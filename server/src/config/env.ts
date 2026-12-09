@@ -33,9 +33,10 @@ export const env = {
 }
 
 if (PROD) {
-  // Sign-in codes and booking emails go through Mailjet. Locally, mail without these is only
-  // printed to the console; in production that would silently send nothing.
-  for (const name of ['MAILJET_API_KEY', 'MAILJET_SECRET_KEY', 'MAIL_FROM_EMAIL', 'SEND_EMAIL_HOOK_SECRET']) required(name)
+  // Booking emails go through Mailjet; without these they are only printed to the logs.
+  // (Sign-in emails come from Supabase itself.) Warn rather than refuse to start.
+  const missingMail = ['MAILJET_API_KEY', 'MAILJET_SECRET_KEY', 'MAIL_FROM_EMAIL'].filter((n) => !process.env[n])
+  if (missingMail.length) console.warn(`Mail disabled (missing ${missingMail.join(', ')}): booking emails are only logged`)
   const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/
   for (const [name, value] of [['SUPABASE_URL', env.SUPABASE_URL], ['APP_URL', env.APP_URL]] as const) {
     if (local.test(value)) throw new Error(`${name} points at ${value}, a local address, but NODE_ENV=production`)

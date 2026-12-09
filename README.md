@@ -80,7 +80,7 @@ npm run dev
 Vite forwards `/api` to `localhost:3000`, so there's no CORS setup. Restart `npm run dev`
 after changing `.env.local`.
 
-Sign in with your roster email. The sign-in code arrives in **Mailpit**
+Sign in with your roster email. The sign-in link arrives in **Mailpit**
 (http://127.0.0.1:54324), not your real inbox.
 
 ### Troubleshooting
@@ -89,7 +89,7 @@ Sign in with your roster email. The sign-in code arrives in **Mailpit**
 |---|---|
 | Still seeing the Pledge view / Brother view buttons | `.env.local` is missing or wasn't loaded. Check the variable names and restart `npm run dev` |
 | "This email is not on the KTP roster." | Add the email to `public.roster` (step b). It must end in `@northeastern.edu` |
-| No code in Mailpit | Wait a few seconds and refresh. Locally only a couple of login emails are allowed per hour (`email_sent` in `config.toml`) |
+| No email in Mailpit | Wait a few seconds and refresh. Locally only a couple of login emails are allowed per hour (`email_sent` in `config.toml`) |
 | Every request fails with 401/403, or network errors | The API isn't running, or `server/.env` points at the wrong Supabase |
 | Pledge sees no open times | The brother hasn't added availability. Sign in as the brother and drag across the Availability grid |
 | Start over with a clean database | `./server/node_modules/.bin/supabase db reset` (wipes all data, re-runs migrations) |
@@ -158,8 +158,10 @@ overrides (vercel.json has them). Environment variables, all in the one project:
 | For | Variables |
 |---|---|
 | Client (baked in at build) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
-| API | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `APP_URL` (the site's own URL, used in email links), `CRON_SECRET`, `MAILJET_API_KEY`, `MAILJET_SECRET_KEY`, `MAIL_FROM_EMAIL`, `SEND_EMAIL_HOOK_SECRET` |
+| API | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `APP_URL` (the site's own URL, used in email links), `CRON_SECRET`, and optionally `MAILJET_API_KEY`, `MAILJET_SECRET_KEY`, `MAIL_FROM_EMAIL` for booking emails |
 
-Supabase settings that point at the deployment: Authentication → URL Configuration → Site URL =
-`APP_URL`, and the Send Email hook URL = `<APP_URL>/api/hooks/send-email`.
+Supabase settings that point at the deployment (Authentication → URL Configuration): Site URL =
+`APP_URL`, and `APP_URL` (plus `http://localhost:5173` for local testing) under Redirect URLs, so
+sign-in links return to the site. Sign-in emails are Supabase's own Magic Link email; the Send
+Email hook (`/api/hooks/send-email`) is off.
 

@@ -4,6 +4,9 @@ import { env } from '../config/env.js'
 import { sendMail } from '../lib/mailjet.js'
 
 /**
+ * NOT IN USE: sign-in currently uses Supabase's own Magic Link email (the hook is off in the
+ * Supabase dashboard). Kept for when mail can be sent from a domain the chapter controls.
+ *
  * Supabase Auth "Send Email" hook (Dashboard → Authentication → Hooks → Send Email → HTTPS,
  * URL `https://<api-host>/api/hooks/send-email`, secret in SEND_EMAIL_HOOK_SECRET).
  * Supabase stops sending auth emails itself and POSTs the email data here instead.

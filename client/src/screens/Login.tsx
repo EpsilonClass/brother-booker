@@ -1,44 +1,42 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage } from '../lib/api'
-import { CODE_MAX, CODE_MIN, isChapterEmail, normalizeEmail, sendLoginCode, verifyLoginCode } from '../lib/auth'
+import { isChapterEmail, normalizeEmail, sendLoginLink } from '../lib/auth'
 import { Button } from '../ui/controls'
 
+/** Supabase refuses a second email to the same address within 60 seconds. */
+const RESEND_SECONDS = 60
+
 /**
- * Sign-in by emailed one-time code (passwords are refused by the access-token hook).
- * The roster hook rejects anyone who isn't on the KTP roster.
+ * Sign-in by emailed link (passwords are refused by the access-token hook).
+ * The roster hook rejects anyone who isn't on the KTP roster. Clicking the link brings the
+ * member back here signed in; App picks up the session.
  */
 export function Login({ notice }: { notice?: string | null }) {
   const [email, setEmail] = useState('')
-  const [code, setCode] = useState('')
-  const [step, setStep] = useState<'email' | 'code'>('email')
+  const [step, setStep] = useState<'email' | 'sent'>('email')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(notice ?? null)
+  const [wait, setWait] = useState(0)
 
   const normalized = normalizeEmail(email)
   const validEmail = isChapterEmail(email)
 
-  async function sendCode(e: FormEvent) {
-    e.preventDefault()
-    if (!validEmail) return
-    setBusy(true)
-    setError(null)
-    try {
-      await sendLoginCode(normalized)
-      setStep('code')
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  // Count down until another link can be requested.
+  useEffect(() => {
+    if (wait <= 0) return
+    const t = setTimeout(() => setWait((w) => w - 1), 1000)
+    return () => clearTimeout(t)
+  }, [wait])
 
-  async function verify(e: FormEvent) {
-    e.preventDefault()
+  async function send(e?: FormEvent) {
+    e?.preventDefault()
+    if (!validEmail || busy) return
     setBusy(true)
     setError(null)
     try {
-      // On success App picks up the new session from onSessionChange.
-      await verifyLoginCode(normalized, code)
+      await sendLoginLink(normalized)
+      setStep('sent')
+      setWait(RESEND_SECONDS)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -56,7 +54,7 @@ export function Login({ notice }: { notice?: string | null }) {
             {error && <div className="error-text">{error}</div>}
 
             {step === 'email' ? (
-              <form onSubmit={sendCode} className="stack" style={{ gap: 24 }}>
+              <form onSubmit={send} className="stack" style={{ gap: 24 }}>
                 <div>
                   <label className="label" htmlFor="email">
                     Email
@@ -73,34 +71,21 @@ export function Login({ notice }: { notice?: string | null }) {
                   />
                 </div>
                 <Button type="submit" primary block disabled={busy || !validEmail}>
-                  {busy ? 'Sending...' : 'Send code'}
+                  {busy ? 'Sending...' : 'Email me a sign-in link'}
                 </Button>
-                <p className="muted small">We'll email you a sign-in code.</p>
+                <p className="muted small">We'll email you a link that signs you in.</p>
               </form>
             ) : (
-              <form onSubmit={verify} className="stack" style={{ gap: 24 }}>
+              <div className="stack" style={{ gap: 24 }}>
                 <div>
-                  <label className="label" htmlFor="code">
-                    Code
-                  </label>
-                  <input
-                    id="code"
-                    className="field"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    placeholder="Code from the email"
-                    autoFocus
-                    maxLength={CODE_MAX}
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                    style={{ letterSpacing: code ? 6 : undefined }}
-                  />
+                  <div style={{ fontWeight: 600 }}>Check your email</div>
                   <p className="muted small" style={{ marginTop: 8 }}>
-                    Sent to {normalized}
+                    We sent a sign-in link to {normalized}. Open it on this device or any other. It works once. Check
+                    your junk folder if it isn't there in a minute.
                   </p>
                 </div>
-                <Button type="submit" primary block disabled={busy || code.length < CODE_MIN}>
-                  {busy ? 'Signing in...' : 'Sign in'}
+                <Button block disabled={busy || wait > 0} onClick={() => void send()}>
+                  {busy ? 'Sending...' : wait > 0 ? `Send again in ${wait}s` : 'Send again'}
                 </Button>
                 <div>
                   <button
@@ -108,13 +93,13 @@ export function Login({ notice }: { notice?: string | null }) {
                     className="link"
                     onClick={() => {
                       setStep('email')
-                      setCode('')
+                      setError(null)
                     }}
                   >
                     Use a different email
                   </button>
                 </div>
-              </form>
+              </div>
             )}
           </div>
         </div>

@@ -15,7 +15,7 @@ if the URL is a local address), then run the API
 (`cd ../server && npm run dev`, port 3000). Vite proxies `/api` to it in dev.  On Vercel the
 API is served from the same origin (see the root README), so `VITE_API_URL` stays unset.
 
-Sign-in is by emailed one-time code (6 to 10 digits, per Supabase's Email OTP Length); locally the code shows up in Mailpit at
+Sign-in is by an emailed link (Supabase's Magic Link email); locally the email shows up in Mailpit at
 http://127.0.0.1:54324.
 
 ## Layout
@@ -25,11 +25,11 @@ http://127.0.0.1:54324.
 | `src/index.css` | Theme tokens and every component style, including the phone layout (`@media`) |
 | `src/ui/` | Buttons (pills), dialog, tooltip, icons |
 | `src/lib/api.ts` | Typed client for the Hono API (`server/src/routes`) |
-| `src/lib/auth.ts` | Emailed-code sign-in, sign-out, session and access-token helpers (Supabase Auth) |
+| `src/lib/auth.ts` | Emailed-link sign-in, sign-out, session and access-token helpers (Supabase Auth) |
 | `src/lib/realtime.ts` | Supabase Realtime hooks: inbox, conversation, online presence |
 | `src/lib/types.ts` | Response shapes; keep in sync with the server |
 | `src/lib/time.ts` | Date and time formatting (browser local time) |
-| `src/screens/Login.tsx` | Emailed-code sign-in |
+| `src/screens/Login.tsx` | Emailed-link sign-in |
 | `src/screens/Home.tsx` | Top bar, tabs (Home, Progress, Free time for brothers, Messages) and profile |
 | `src/screens/PledgeHome.tsx` | Pledge Home (next interview, "Book next") and Progress (counts and every brother in a class) |
 | `src/screens/order.ts` | The interview-order rule (two classes above, second locked) applied in the client |
