@@ -11,12 +11,15 @@ const requireCronSecret = createMiddleware(async (c, next) => {
   await next()
 })
 
-/** Endpoints meant to be hit by a scheduler (e.g. Supabase cron, GitHub Actions, Render cron). */
+/**
+ * Endpoints meant to be hit by a scheduler. Vercel Cron (vercel.json) sends GET with
+ * `Authorization: Bearer $CRON_SECRET`; other schedulers can POST.
+ */
 export const jobs = new Hono()
   .use(requireCronSecret)
 
   /** Expire pending requests whose start time has passed without a response. */
-  .post('/expire-pending', async (c) => {
+  .on(['GET', 'POST'], '/expire-pending', async (c) => {
     const now = new Date().toISOString()
     const expired = unwrap(
       await supabaseAdmin
