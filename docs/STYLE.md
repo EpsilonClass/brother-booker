@@ -48,7 +48,7 @@ everything else.
 - **Rows** (`.item`): name, a muted second line, one action at the right. Roster rows have fixed columns: name, status, when, action.
 - **Tabs** underline the selected class; the underline's space is reserved so nothing shifts. A locked class is a disabled tab.
 - **Booking** is a full-page sheet (`ScheduleDialog.tsx`): length, a day, a time chip, where (prefilled with the last place used), then "Send request to Noah".
-- **Free-time editor**: free time is set per date. Desktop drags down a day; a phone taps a half hour.
+- **Free-time editor**: free time is set per date. Desktop drags a rectangle across days and times (one range per day); a phone taps a half hour. Edits show at once and save in the background, in order; a failed save is undone on screen and reported in the status bar.
 - **Dialogs** are for short confirmations and the brother details only.
 
 ## 5. Copy

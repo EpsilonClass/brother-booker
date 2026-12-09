@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useAsync, useMedia, useStatus } from '../app/hooks'
-import { api } from '../lib/api'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMedia, useStatus } from '../app/hooks'
+import { api, errorMessage } from '../lib/api'
 import type { AvailabilityBlock, Booking, TimeRange } from '../lib/types'
 import {
   DAY,
@@ -46,15 +46,30 @@ function rangeText(ranges: [number, number][]) {
     .join(', ')
 }
 
+/** A drag on the week grid: a rectangle of days by half-hour rows, from the first cell to the current one. */
 interface Paint {
-  day: number
-  from: number
-  to: number
+  fromDay: number
+  fromRow: number
+  toDay: number
+  toRow: number
   mode: 'add' | 'remove'
 }
 
+/** One edit, shown at once and saved in the background in order. */
+interface Op {
+  id: number
+  mode: 'add' | 'remove'
+  start: number
+  end: number
+  label: string
+}
+
+type Range = [number, number]
+
 export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }) {
   const status = useStatus()
+  // `say` is a state setter, so it never changes; `status` itself is a new object every render.
+  const say = status.say
   const tip = useTooltip()
   const phone = useMedia('(max-width: 720px)')
   const [saved, setSaved] = useState<'list' | 'grid'>(() => (localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'))
@@ -67,10 +82,32 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
 
   const thisWeek = startOfWeek(new Date(now)).getTime()
   const weekStart = useMemo(() => addDays(new Date(thisWeek), weekOffset * 7), [thisWeek, weekOffset])
-  const weekEnd = addDays(weekStart, 7)
-  const avail = useAsync(() => api.myAvailability(weekStart.toISOString(), weekEnd.toISOString()), [weekStart.getTime()])
-  const blocks = useMemo(() => avail.data ?? [], [avail.data])
   const days = useMemo(() => Array.from({ length: 7 }, (_, d) => addDays(weekStart, d)), [weekStart])
+
+  // What the server last said for the shown week, and edits not yet reflected in it.
+  const [server, setServer] = useState<{ week: number; blocks: AvailabilityBlock[] } | null>(null)
+  const [ops, setOps] = useState<Op[]>([])
+  const weekRef = useRef(weekStart)
+  useLayoutEffect(() => {
+    weekRef.current = weekStart
+  }, [weekStart])
+
+  const loadWeek = useCallback(async (ws: Date) => {
+    const fresh = await api.myAvailability(ws.toISOString(), addDays(ws, 7).toISOString())
+    // Ignore a load for a week that is no longer shown.
+    if (weekRef.current.getTime() === ws.getTime()) setServer({ week: ws.getTime(), blocks: fresh })
+  }, [])
+  useEffect(() => {
+    loadWeek(weekStart).catch((err: unknown) => say('Error: ' + errorMessage(err)))
+  }, [weekStart, loadWeek, say])
+
+  // Server blocks with the unsaved edits applied, so every change shows immediately.
+  const blocks = useMemo(() => {
+    let ranges = toRanges(server?.week === weekStart.getTime() ? server.blocks : [])
+    for (const op of ops) ranges = op.mode === 'add' ? addTo(ranges, op.start, op.end) : removeFrom(ranges, op.start, op.end)
+    return ranges.map(([a, b]): AvailabilityBlock => ({ id: `view-${a}`, period: { start: new Date(a).toISOString(), end: new Date(b).toISOString() } }))
+  }, [server, ops, weekStart])
+  const loaded = server?.week === weekStart.getTime()
 
   const slotAt = (day: number, row: number): TimeRange => {
     const s = addDays(weekStart, day).getTime() + FIRST_HOUR * HOUR + row * SLOT
@@ -79,33 +116,86 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
   const blockAt = (r: TimeRange) => blocks.find((b) => b.period.start <= r.start && b.period.end >= r.end)
   const bookingAt = (r: TimeRange) => bookings.find((b) => isOpen(b) && b.slot && overlaps(b.slot, r))
 
-  /** Add or remove [from, to). Reads the week's current blocks first, so a quick second change never uses stale data. */
-  async function change(mode: 'add' | 'remove', from: number, to: number) {
+  // Save edits one at a time, in order. Each reads the current blocks first, so it never works from stale data.
+  const queue = useRef<Op[]>([])
+  const saving = useRef(false)
+  const nextId = useRef(1)
+  const drain = useCallback(async () => {
+    if (saving.current) return
+    saving.current = true
+    // Repeat while edits arrive during the final reload.
+    while (queue.current.length) {
+      const done = new Set<number>()
+      let failed = false
+      let last: Op | null = null
+      while (queue.current.length) {
+        const op = queue.current[0]
+        try {
+          const ws = startOfWeek(new Date(op.start))
+          const current = await api.myAvailability(ws.toISOString(), addDays(ws, 7).toISOString())
+          await (op.mode === 'add' ? addRange(current, op.start, op.end) : removeRange(current, op.start, op.end))
+          last = op
+        } catch (err) {
+          failed = true
+          say(`Error: couldn't ${op.mode === 'add' ? 'add' : 'remove'} ${op.label}. ${errorMessage(err)}`)
+          // Take just this edit off the screen; later ones stay.
+          setOps((list) => list.filter((o) => o.id !== op.id))
+        }
+        done.add(op.id)
+        queue.current.shift()
+      }
+      try {
+        await loadWeek(weekRef.current)
+      } catch (err) {
+        say('Error: ' + errorMessage(err))
+      }
+      // The fresh data now includes these edits; drop them from the overlay in the same render.
+      setOps((list) => list.filter((o) => !done.has(o.id)))
+      if (!failed && last && !queue.current.length) say(last.mode === 'add' ? `Free ${last.label}` : `Removed ${last.label}`)
+    }
+    saving.current = false
+  }, [loadWeek, say])
+
+  // Unsaved edits would be lost if the tab closed now.
+  useEffect(() => {
+    if (!ops.length) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [ops.length])
+
+  /** Add or remove [from, to): shown at once, saved in the background. */
+  function change(mode: 'add' | 'remove', from: number, to: number) {
     // Never write into the past.
     const s = Math.max(from, Math.ceil(Date.now() / SLOT) * SLOT)
     const e = to
     if (s >= e) return
     const range = { start: new Date(s).toISOString(), end: new Date(e).toISOString() }
-    const label = `${formatDay(range.start)}, ${formatSpan(range)}`
     if (mode === 'remove' && bookings.some((b) => isOpen(b) && b.slot && overlaps(b.slot, range))) {
       status.say('Cancel or move the interview first to remove this free time')
       return
     }
-    const ws = startOfWeek(new Date(s))
-    await status.run(
-      mode === 'add' ? 'Adding free time' : 'Removing free time',
-      async () => {
-        const current = await api.myAvailability(ws.toISOString(), addDays(ws, 7).toISOString())
-        return mode === 'add' ? addRange(current, s, e) : removeRange(current, s, e)
-      },
-      mode === 'add' ? `Free ${label}` : `Removed ${label}`,
-    )
-    avail.reload()
+    const op: Op = { id: nextId.current++, mode, start: s, end: e, label: `${formatDay(range.start)}, ${formatSpan(range)}` }
+    queue.current.push(op)
+    setOps((list) => [...list, op])
+    void drain()
   }
+
+  /** Apply a finished drag: one time range per day. Removing skips the half hours that hold an interview. */
   const apply = (p: Paint) => {
-    const lo = Math.min(p.from, p.to)
-    const hi = Math.max(p.from, p.to)
-    return change(p.mode, ms(slotAt(p.day, lo).start), ms(slotAt(p.day, hi).end))
+    const [d0, d1] = [Math.min(p.fromDay, p.toDay), Math.max(p.fromDay, p.toDay)]
+    const [r0, r1] = [Math.min(p.fromRow, p.toRow), Math.max(p.fromRow, p.toRow)]
+    for (let day = d0; day <= d1; day++) {
+      const s = ms(slotAt(day, r0).start)
+      const e = ms(slotAt(day, r1).end)
+      if (p.mode === 'add') {
+        change('add', s, e)
+        continue
+      }
+      let pieces: Range[] = [[s, e]]
+      for (const b of bookings) if (isOpen(b) && b.slot) pieces = removeFrom(pieces, ms(b.slot.start), ms(b.slot.end))
+      for (const [a, b] of pieces) change('remove', a, b)
+    }
   }
 
   // Finish a drag anywhere on the page.
@@ -113,13 +203,17 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
     if (!paint) return
     const up = () => {
       setPaint(null)
-      void apply(paint)
+      apply(paint)
     }
     window.addEventListener('mouseup', up)
     return () => window.removeEventListener('mouseup', up)
   })
   const inPaint = (day: number, row: number) =>
-    paint && paint.day === day && row >= Math.min(paint.from, paint.to) && row <= Math.max(paint.from, paint.to)
+    !!paint &&
+    day >= Math.min(paint.fromDay, paint.toDay) &&
+    day <= Math.max(paint.fromDay, paint.toDay) &&
+    row >= Math.min(paint.fromRow, paint.toRow) &&
+    row <= Math.max(paint.fromRow, paint.toRow)
 
   const freeMs = weekFreeMs(blocks, weekStart)
   const label = weekOffset === 0 ? 'This week' : `${formatShortDay(weekStart)} - ${formatShortDay(addDays(weekStart, 6))}`
@@ -128,9 +222,9 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
     <div onMouseLeave={tip.hide}>
       <div className="head-row top">
         <h1 className="m">
-          {freeMs === 0 ? 'No free time' : hoursText(freeMs)}
+          {!loaded ? 'Free time' : freeMs === 0 ? 'No free time' : hoursText(freeMs)}
           <br />
-          <em>{freeMs === 0 ? 'this week.' : 'free this week.'}</em>
+          <em>{!loaded ? 'this week.' : freeMs === 0 ? 'this week.' : 'free this week.'}</em>
         </h1>
         <div className="head-tools">
           {!phone && (
@@ -166,7 +260,7 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
       <p className="lede" style={{ marginTop: 14 }}>
         {view === 'grid' ? (
           <>
-            Drag down a day to add free time. Drag over <b className="g">green</b> to remove it. <b className="a">Amber</b> is a
+            Drag across days and times to add free time. Start on <b className="g">green</b> to remove it. <b className="a">Amber</b> is a
             request waiting for your answer. <b className="n">Navy</b> is a confirmed interview.
           </>
         ) : (
@@ -273,10 +367,10 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
                           <button
                             type="button"
                             className={`cell ${booking ? (booking.status === 'confirmed' ? 'booked' : 'requested') : free ? 'free' : ''}`}
-                            disabled={slotPast || !!booking || status.busy}
+                            disabled={slotPast || !!booking}
                             aria-pressed={free}
                             aria-label={`${formatTime(r.start)}, ${text || 'not free'}`}
-                            onClick={() => void change(free ? 'remove' : 'add', ms(r.start), ms(r.end))}
+                            onClick={() => change(free ? 'remove' : 'add', ms(r.start), ms(r.end))}
                           >
                             {text}
                           </button>
@@ -302,7 +396,7 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
             const booking = bookingAt(r)
             const free = !!blockAt(r)
             const painting = inPaint(day, row)
-            const state = painting
+            const state = painting && !booking && !isPast
               ? paint!.mode === 'add'
                 ? 'free'
                 : ''
@@ -321,9 +415,11 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
               onMouseDown: (e) => {
                 if (isPast || booking || e.button !== 0) return
                 e.preventDefault()
-                setPaint({ day, from: row, to: row, mode: free ? 'remove' : 'add' })
+                setPaint({ fromDay: day, fromRow: row, toDay: day, toRow: row, mode: free ? 'remove' : 'add' })
               },
-              onMouseEnter: () => paint && paint.day === day && !isPast && !booking && setPaint({ ...paint, to: row }),
+              // Any cell moves the drag's corner, so it can pass over interviews and across days.
+              onMouseEnter: () =>
+                paint && (paint.toDay !== day || paint.toRow !== row) && setPaint({ ...paint, toDay: day, toRow: row }),
               ...tip.bind(`${formatDay(r.start)}\n${text}`),
             }
           }}
@@ -335,9 +431,9 @@ export function FreeTime({ bookings, now }: { bookings: Booking[]; now: number }
         <AddFreeTime
           now={now}
           onClose={() => setAdding(false)}
-          onAdd={async (s, e) => {
+          onAdd={(s, e) => {
             setAdding(false)
-            await change('add', s, e)
+            change('add', s, e)
             // Jump to the week that was just changed.
             const w = Math.round((startOfWeek(new Date(s)).getTime() - thisWeek) / (7 * DAY))
             if (w >= 0 && w <= 5) setWeekOffset(w)
@@ -410,6 +506,30 @@ function AddFreeTime({ now, onAdd, onClose }: { now: number; onAdd: (s: number, 
       </div>
     </Dialog>
   )
+}
+
+/** Sorted, merged [start, end) ranges from blocks. */
+function toRanges(blocks: AvailabilityBlock[]): Range[] {
+  return blocks
+    .map((b): Range => [ms(b.period.start), ms(b.period.end)])
+    .sort((x, y) => x[0] - y[0])
+    .reduce<Range[]>((acc, [a, b]) => addTo(acc, a, b), [])
+}
+
+/** Ranges plus [s, e), merging any it overlaps or touches. */
+function addTo(ranges: Range[], s: number, e: number): Range[] {
+  const keep = ranges.filter(([a, b]) => b < s || a > e)
+  const hit = ranges.filter(([a, b]) => !(b < s || a > e))
+  const merged: Range = [Math.min(s, ...hit.map((r) => r[0])), Math.max(e, ...hit.map((r) => r[1]))]
+  return [...keep, merged].sort((x, y) => x[0] - y[0])
+}
+
+/** Ranges minus [s, e), splitting any it cuts through. */
+function removeFrom(ranges: Range[], s: number, e: number): Range[] {
+  return ranges.flatMap(([a, b]): Range[] => {
+    if (b <= s || a >= e) return [[a, b]]
+    return [...(a < s ? [[a, s] as Range] : []), ...(b > e ? [[e, b] as Range] : [])]
+  })
 }
 
 /** Add [s, e), merging with any block it overlaps or touches (bookings must fit inside one block). */

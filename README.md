@@ -132,7 +132,7 @@ Run these against the full stack (see "Running locally") before merging.
 
 **Brother**
 - [ ] Confirm / Decline a request. It leaves the Requests tab and shows under Upcoming / History
-- [ ] Dragging across a row in Availability adds free time. Dragging across free time removes it. Past cells can't be edited
+- [ ] Dragging across days and times on the Free time grid adds free time right away (before the save finishes). Starting a drag on free time removes it, skipping interviews. Past cells can't be edited
 - [ ] `<` / `>` move between weeks, and **Today** jumps back
 - [ ] **Mark done** only turns on once the interview has started
 
