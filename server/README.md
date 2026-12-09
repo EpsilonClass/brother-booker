@@ -14,6 +14,7 @@ open http://localhost:3000
 - Vercel runs `npm ci` and `npm run build` (`tsc` → `dist/`). `api/index.js` is plain JavaScript
   that loads `dist/app.js`, so Vercel never compiles the TypeScript itself.
 - `/api/*` is rewritten to that function; the app routes on the original path.
+- `public/` holds `robots.txt` only. Vercel requires a non-empty output directory without a framework preset.
 - A daily cron calls `GET /api/jobs/expire-pending`. Vercel sends `Authorization: Bearer $CRON_SECRET`
   when `CRON_SECRET` is set. Hobby plans allow daily crons only; on Pro you can make it hourly.
 
