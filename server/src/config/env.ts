@@ -33,6 +33,9 @@ export const env = {
 }
 
 if (PROD) {
+  // Sign-in codes and booking emails go through Mailjet. Locally, mail without these is only
+  // printed to the console; in production that would silently send nothing.
+  for (const name of ['MAILJET_API_KEY', 'MAILJET_SECRET_KEY', 'MAIL_FROM_EMAIL', 'SEND_EMAIL_HOOK_SECRET']) required(name)
   const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/
   for (const [name, value] of [['SUPABASE_URL', env.SUPABASE_URL], ['APP_URL', env.APP_URL]] as const) {
     if (local.test(value)) throw new Error(`${name} points at ${value}, a local address, but NODE_ENV=production`)

@@ -57,8 +57,8 @@ function verifyUrl(tokenHash: string, type: string, redirectTo: string): string 
   return url.toString()
 }
 
-/** Email action types Supabase sends for signInWithOtp: first sign-in, returning member. */
-const SIGN_IN_TYPES = new Set(['signup', 'magiclink'])
+/** Email action types Supabase sends for signInWithOtp: first sign-in, returning member, plain OTP. */
+const SIGN_IN_TYPES = new Set(['signup', 'magiclink', 'email'])
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
@@ -111,7 +111,8 @@ export const hooks = new Hono().post('/send-email', async (c) => {
 
   try {
     if (SIGN_IN_TYPES.has(type)) {
-      await sendMail({ to: { email: user.email, name }, ...loginCodeEmail(data.token, name) })
+      const id = await sendMail({ to: { email: user.email, name }, ...loginCodeEmail(data.token, name) })
+      console.info(`Send email hook: ${type} code sent (Mailjet message ${id ?? 'not sent: mail disabled'})`)
     } else if (type === 'reauthentication') {
       // OTP only — there's no link to put in the template.
       await sendMail({
